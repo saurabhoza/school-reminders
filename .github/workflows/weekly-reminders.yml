@@ -36,14 +36,13 @@ jobs:
         env:
           WEEK_START: ${{ inputs.week_start }}
           SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
-          EMAIL_TO: ${{ secrets.EMAIL_TO || 's.oza0207@gmail.com' }}
           SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
         run: |
           set -euo pipefail
           echo '[weekly] Checking required workflow settings.'
           source .github/scripts/configure-digest-settings.sh
           args=()
-          if [[ -n "$WEEK_START" ]]; then
+          if [[ -n "${WEEK_START:-}" ]]; then
             args+=(--week-start "$WEEK_START")
           fi
           python -u -m school_reminders.schedulers.weekly.weekly_reminder "${args[@]}"

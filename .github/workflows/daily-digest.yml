@@ -38,7 +38,6 @@ jobs:
           SCHOOL_SENDER: ${{ vars.SCHOOL_SENDER || secrets.SCHOOL_SENDER }}
           GMAIL_TOKEN_JSON: ${{ secrets.GMAIL_TOKEN_JSON }}
           EMAIL_ENABLED: 'true'
-          EMAIL_TO: s.oza0207@gmail.com
           SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
           SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}

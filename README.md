@@ -270,7 +270,7 @@ message belongs to.
    You can also set it as a repository secret under **Secrets**. If both are
    present, the repository variable takes precedence. Use the repository
    settings because the workflow job has no GitHub environment assigned.
-   Both digest workflows use the Gmail sender in
+   Both digest workflows use the Gmail sender and recipient in
    `.github/scripts/configure-digest-settings.sh` and the shared SMTP default
    `smtp.gmail.com:465`. They pass `SUPABASE_DB_URL` directly to the shared
    database connector and check required settings before starting each job.
@@ -325,10 +325,10 @@ week. On Monday, the default starts that day.
 python -m school_reminders.schedulers.weekly.weekly_reminder --week-start 2026-11-30
 ```
 
-In GitHub Actions, the workflow uses the `SUPABASE_DB_URL` and `SMTP_PASSWORD`
-repository secrets and the shared Gmail sender. The daily recipient is also the
-weekly default. Set the `EMAIL_TO` repository secret to deliver the weekly digest
-to a different recipient. For a manual run, use
+In GitHub Actions, the weekly workflow requires the `SUPABASE_DB_URL` and
+`SMTP_PASSWORD` repository secrets. The shared workflow setup supplies
+`EMAIL_FROM` and `EMAIL_TO` using the same Gmail mailbox as the daily digest.
+For a manual run, use
 **Actions → Weekly school reminders → Run workflow** and optionally supply a Monday.
 Each successful run sends a fresh email for the selected week.
 The **Email the weekly reminders** step streams `[weekly]` logs for the Supabase
