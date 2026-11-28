@@ -9,7 +9,6 @@ from contextlib import contextmanager
 from typing import TypeVar
 
 import httpx
-from dotenv import dotenv_values
 from groq import APIError, APIStatusError, BadRequestError, RateLimitError
 from langchain_groq import ChatGroq
 from langsmith import tracing_context
@@ -17,6 +16,7 @@ from pydantic import BaseModel, ConfigDict, SecretStr, ValidationError
 
 from school_reminders.domain.audience import ROSTER
 from school_reminders.email.notices import Segment
+from school_reminders.local_config import read_local_env
 
 
 MODEL = "openai/gpt-oss-120b"
@@ -109,8 +109,7 @@ def groq_api_key() -> SecretStr | None:
     """Prefer the environment, then read the private file relative to the project directory."""
     key = os.getenv("GROQ_API_KEY", "").strip()
     if not key:
-        values = dotenv_values(".secrets/.env", encoding="utf-8-sig", interpolate=False)
-        key = (values.get("GROQ_API_KEY") or "").strip()
+        key = (read_local_env().get("GROQ_API_KEY") or "").strip()
     return SecretStr(key) if key else None
 
 

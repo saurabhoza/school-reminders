@@ -43,7 +43,7 @@ def format_digest(
         start_label += f" {start:%B}"
     if start.year != end.year:
         start_label += f" {start.year}"
-    subject = f"School reminders | {start_label}–{end.day} {end:%B %Y}"
+    subject = f"School reminders weekly | {start_label}–{end.day} {end:%B %Y}"
 
     count = len(reminders)
     noun = "reminder" if count == 1 else "reminders"

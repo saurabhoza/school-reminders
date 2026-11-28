@@ -20,6 +20,8 @@ Development guidance: repository Python skills are installed under `.agents/skil
 and routed from AGENTS.md. They cover SOLID, patterns, style, typing, and validation;
 application responsibilities now separate CLI, OAuth, Gmail I/O, and MIME parsing.
 Email integration lives in `email/`; domain value objects live in `domain/`.
+Daily and weekly jobs use the shared Supabase connector and the SMTP transport.
+The persistence module owns reminder reads and writes.
 Linting and static type-checking enforcement remain future development tooling work.
 The refactor preserves CLI/export contracts and current interactive authorization
 behavior. The daily workflow refreshes a locally authorized token unattended.

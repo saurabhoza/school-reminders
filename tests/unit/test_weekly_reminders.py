@@ -47,7 +47,8 @@ class WeeklyLocalConfigurationTests(unittest.TestCase):
             secrets = project / ".secrets"
             secrets.mkdir()
             (secrets / ".env").write_text(
-                "EMAIL_FROM=from@example.com\nEMAIL_TO=family@example.com\nSMTP_PASSWORD=synthetic\n",
+                "EMAIL_FROM=from@example.com\nEMAIL_TO=family@example.com\nSMTP_PASSWORD=synthetic\n"
+                "SUPABASE_DB_URL=postgresql://env.example.com/school\n",
                 encoding="utf-8",
             )
             database_url = "postgresql://test:synthetic@db.example.com:5432/school"
@@ -84,7 +85,7 @@ class WeeklyReminderDeliveryTests(unittest.TestCase):
             "SMTP_PASSWORD": "test", "SMTP_HOST": "smtp.example.com", "SMTP_PORT": "465",
         }))
         self.env.pop("EMAIL_ENABLED", None)
-        stack.enter_context(patch("school_reminders.email.delivery.dotenv_values", return_value={}))
+        stack.enter_context(patch("school_reminders.email.delivery.read_local_env", return_value={}))
         self.connect = stack.enter_context(patch(
             "school_reminders.schedulers.weekly.weekly_reminder.repository.connect_database"
         ))
@@ -117,7 +118,7 @@ class WeeklyReminderDeliveryTests(unittest.TestCase):
         self.send_message.assert_called_once()
         digest, = self.send_message.call_args.args
         self.assertEqual(digest["To"], "family@example.com")
-        self.assertEqual(digest["Subject"], "School reminders | 30 November–6 December 2026")
+        self.assertEqual(digest["Subject"], "School reminders weekly | 30 November–6 December 2026")
         self.assertEqual(digest.get_content().splitlines(), [
             "3 reminders this week", "",
             "Wednesday 2 December — Winter performance",

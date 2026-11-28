@@ -39,13 +39,10 @@ jobs:
           EMAIL_FROM: ${{ secrets.EMAIL_FROM || 's.oza0207@gmail.com' }}
           EMAIL_TO: ${{ secrets.EMAIL_TO || 's.oza0207@gmail.com' }}
           SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
-          SMTP_HOST: smtp.gmail.com
-          SMTP_PORT: '465'
         run: |
           set -euo pipefail
           echo '[weekly] Checking required workflow settings.'
-          : "${SUPABASE_DB_URL:?Set the SUPABASE_DB_URL repository secret}"
-          : "${SMTP_PASSWORD:?Set the SMTP_PASSWORD repository secret}"
+          bash .github/scripts/check-digest-settings.sh
           args=()
           if [[ -n "$WEEK_START" ]]; then
             args+=(--week-start "$WEEK_START")

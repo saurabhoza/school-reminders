@@ -183,11 +183,12 @@ HTML body. To process a newsletter directly, fill in `SWAY_URL`. Clear it to
 switch back to the email. The Run window displays the notices. Keep real school
 content and private newsletter links out of commits.
 
-To save these parsed notices to Supabase, set `SUPABASE_DB_URL` in
-`.secrets/.env` or the process environment. Run the schema migration in the
-Supabase SQL Editor first. The script saves only when it finds validated
-notices. Pasted email and Sway sources are recorded with their own source type
-and a stable content key, separate from Gmail message IDs.
+To save these parsed notices to Supabase, set `SUPABASE_DB_URL` in the process
+environment or `.secrets/.env`. The shared database connector also supports an
+existing `.secrets/supabase_config.py`, which takes precedence over `.secrets/.env`.
+Run the schema migration in the Supabase SQL Editor first. The script saves only
+when it finds validated notices. Pasted email and Sway sources are recorded with
+their own source type and a stable content key, separate from Gmail message IDs.
 
 With `GROQ_API_KEY` configured, call `parse_notices` directly from Python.
 The helper runs independently of Gmail, the JSON export and email delivery.
@@ -269,9 +270,10 @@ message belongs to.
    You can also set it as a repository secret under **Secrets**. If both are
    present, the repository variable takes precedence. Use the repository
    settings because the workflow job has no GitHub environment assigned.
-   The workflow sends from and to `info@parentmail.co.uk` using
-   `smtp.gmail.com:465`. Change these workflow values if using another
-   authenticated SMTP provider.
+   The workflow uses its configured Gmail sender and recipient and the shared
+   SMTP default `smtp.gmail.com:465`. Both digest workflows pass `SUPABASE_DB_URL`
+   directly to the shared database connector and use the same check for required
+   SMTP and Supabase settings before starting the job.
    To include extracted notice titles and audiences, set `CLASSIFY_NOTICES` to
    `true` and add a `GROQ_API_KEY` secret. This opts in to sending the subject,
    body and linked Sway newsletter text to Groq on each run.
@@ -303,6 +305,8 @@ verified details from the source, and the source email's subject and London rece
 date when available. Details such as times, locations, instructions and deadlines
 appear when included in the saved quotes. An empty week shows `0 reminders this week`
 and `No content found`.
+The subject includes the selected week, for example
+`School reminders weekly | 30 November–6 December 2026`.
 
 The scheduler uses a saved calendar date when present. For an older date quote
 with no year, it uses the September–August school year of the source email.
@@ -312,8 +316,7 @@ email date, count toward the date review total. Completed and cancelled reminder
 are excluded.
 
 The weekly scheduler always sends a digest after a successful read. It requires
-the SMTP settings above and either `SUPABASE_DB_URL` in the environment or
-`.secrets/supabase_config.py` configured. In a source checkout, the scheduler
+the SMTP and Supabase settings described above. In a source checkout, the scheduler
 can find the project's `.secrets` files when launched from another working
 directory, including from PyCharm. Omit `--week-start` to use the upcoming London
 week. On Monday, the default starts that day.

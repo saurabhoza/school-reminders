@@ -1,24 +1,57 @@
-"""Persist validated email sources and extracted reminders to Supabase Postgres."""
+"""Read and write stored reminders and their source email records."""
 
 from __future__ import annotations
 
-import json
 import hashlib
-import os
-import runpy
+import json
 import uuid
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from typing import TYPE_CHECKING
 
+from school_reminders.database import DatabaseConnectionError as DatabaseConnectionError
+from school_reminders.database import connect_database as connect_database
 from school_reminders.domain.email_message import EmailMessage
-from school_reminders.local_config import local_secret_path
+from school_reminders.domain.reminder import Reminder
 
 if TYPE_CHECKING:
     from psycopg import Connection
 
 
-class DatabaseConnectionError(ValueError):
-    """A database connection failure with a safe diagnostic for logs."""
+def read_reminder_candidates(connection: Connection, start: date, end: date) -> list[Reminder]:
+    """Read active reminders in the inclusive range and rows without a saved date."""
+    rows = connection.execute(
+        """
+        SELECT r.title, r.event_date, r.event_date_text, r.years, r.classes,
+               r.evidence, r.review_required, s.source_type, s.subject,
+               (s.received_at AT TIME ZONE 'Europe/London')::date
+        FROM reminders AS r
+        LEFT JOIN source_emails AS s ON r.source_key = s.source_key
+        WHERE (r.status IN ('pending', 'scheduled') OR r.status IS NULL)
+          AND (r.event_date BETWEEN %s AND %s OR r.event_date IS NULL)
+        ORDER BY r.id
+        """,
+        (start, end),
+    ).fetchall()
+
+    reminders = []
+    for title, event_date, date_text, years, classes, evidence, review, source_type, subject, received in rows:
+        quotes = tuple(
+            item["quote"] for item in (evidence if isinstance(evidence, list) else ())
+            if isinstance(item, dict) and isinstance(item.get("quote"), str) and item["quote"].strip()
+        )
+        reminders.append(Reminder(
+            title=title,
+            event_date=event_date,
+            event_date_text=date_text,
+            years=tuple(years or ()),
+            classes=tuple(classes or ()),
+            evidence=quotes,
+            review_required=bool(review),
+            source_type=source_type,
+            source_subject=subject,
+            source_received_on=received,
+        ))
+    return reminders
 
 
 def save_email_and_reminders(
@@ -109,33 +142,3 @@ def _save_source_and_reminders(
                  json.dumps(notice["evidence"]), json.dumps(notice["audience_evidence"]),
                  audience["review"]),
             )
-
-
-def connect_database() -> Connection:
-    """Use the environment or local configuration to open a Postgres connection."""
-    import psycopg
-
-    database_url = os.getenv("SUPABASE_DB_URL")
-    if not database_url:
-        configuration_path = local_secret_path("supabase_config.py")
-        if not configuration_path.is_file():
-            raise DatabaseConnectionError("Set SUPABASE_DB_URL or create .secrets/supabase_config.py.")
-        database_url = runpy.run_path(str(configuration_path)).get("SUPABASE_DB_URL")
-    if not isinstance(database_url, str) or not database_url.startswith(("postgresql://", "postgres://")):
-        raise DatabaseConnectionError(
-            "SUPABASE_DB_URL is not a PostgreSQL connection string. Use the Supabase Session pooler URI."
-        )
-    try:
-        return psycopg.connect(database_url, connect_timeout=15)
-    except psycopg.Error as error:
-        code = error.sqlstate
-        if code in {"28P01", "28000"}:
-            detail = "Postgres rejected authentication. Check the database password and pooler username."
-        elif code == "3D000":
-            detail = "Postgres could not find the database named in the connection URI."
-        elif code and code.startswith("08"):
-            detail = "The Postgres connection failed. Check the pooler host, port, network access and SSL settings."
-        else:
-            detail = "The Postgres connection failed. Check the Session pooler URI and database password."
-        safe_code = f" (SQLSTATE {code})" if code else ""
-        raise DatabaseConnectionError(f"{detail}{safe_code}") from error

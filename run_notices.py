@@ -3,9 +3,10 @@
 from pprint import pprint
 import os
 
+from school_reminders.database import connect_database
 from school_reminders.email.sway import canonical_sway_url
 from school_reminders.extraction import parse_notices
-from school_reminders.persistence import connect_database, save_manual_notices
+from school_reminders.persistence import save_manual_notices
 
 
 EMAIL_SUBJECT = "Class trip"

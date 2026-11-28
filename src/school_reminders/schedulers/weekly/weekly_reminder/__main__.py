@@ -8,7 +8,7 @@ from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
 from school_reminders.domain.reminder import SchoolWeek
-from school_reminders.email.delivery import EmailDelivery
+from school_reminders.email.delivery import DeliveryError, EmailDelivery
 from school_reminders.schedulers.weekly.weekly_reminder.scheduler import WeeklyReminderScheduler
 
 logger = logging.getLogger(__package__)
@@ -32,6 +32,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         logger.info("Checking SMTP delivery settings.")
         delivery = EmailDelivery.required()
         count = WeeklyReminderScheduler(delivery).send(week)
+    except DeliveryError as error:
+        logger.error("%s", error.diagnostic)
+        return 1
     except ImportError:
         logger.error("Missing dependencies. Run python -m pip install -e .")
         return 1

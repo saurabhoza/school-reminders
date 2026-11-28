@@ -20,7 +20,7 @@ class EmailDeliveryTests(unittest.TestCase):
                                          SMTP_HOST="smtp.example.com", SMTP_PORT="465"))
         env.start()
         self.addCleanup(env.stop)
-        files = patch("school_reminders.email.delivery.dotenv_values", return_value={})
+        files = patch("school_reminders.email.delivery.read_local_env", return_value={})
         files.start()
         self.addCleanup(files.stop)
 
@@ -113,6 +113,11 @@ class EmailDeliveryTests(unittest.TestCase):
 
     def test_safe_diagnostics_hide_provider_errors(self):
         args = ["--sender", "school@example.com", "--safe-diagnostics", "--non-interactive"]
+        with redirect_stdout(StringIO()) as log, patch.dict(os.environ, {"SMTP_PORT": "private invalid value"}):
+            self.assertEqual(main(args), 1)
+        self.assertEqual(log.getvalue().splitlines()[-1], "Error: SMTP_PORT must be an integer between 1 and 65535.")
+        self.assertNotIn("private invalid value", log.getvalue())
+
         with redirect_stdout(StringIO()) as log, patch(
             "school_reminders.cli.connect", side_effect=RuntimeError("private OAuth response")
         ):

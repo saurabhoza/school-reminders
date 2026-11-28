@@ -13,13 +13,14 @@ from textwrap import shorten
 from typing import TextIO
 from zoneinfo import ZoneInfo
 
+from school_reminders.database import DatabaseConnectionError, connect_database
 from school_reminders.domain.email_message import EmailMessage
-from school_reminders.email.delivery import DeliveryAuthenticationError, EmailDelivery
+from school_reminders.email.delivery import DeliveryConfigurationError, DeliveryError, EmailDelivery
 from school_reminders.email.gmail import connect, read_messages, validate_sender
 from school_reminders.email.sway import read_newsletters
 from school_reminders.extraction import extract_notices
 from school_reminders.groq_model import GroqNoticeModel
-from school_reminders.persistence import DatabaseConnectionError, connect_database, save_email_and_reminders
+from school_reminders.persistence import save_email_and_reminders
 
 
 class _ScanProgress:
@@ -207,7 +208,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             progress.diagnostic = "Could not close scan resources."
         if delivery is not None:
             progress.start("Sending digest via SMTP.",
-                           "SMTP delivery failed. Check SMTP_HOST and SMTP_PORT, then check your inbox before retrying.")
+                           DeliveryError.diagnostic)
             period = f" for {args.received_day} (Europe/London)" if args.received_day else ""
             email_label = "email" if len(messages) == 1 else "emails"
             summary = f"Scanned {len(messages)} {email_label}{period}."
@@ -219,12 +220,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0
     except Exception as error:
         diagnostic = progress.diagnostic
-        if isinstance(error, DatabaseConnectionError):
+        if isinstance(error, (DatabaseConnectionError, DeliveryConfigurationError)):
             diagnostic = str(error)
+        elif isinstance(error, DeliveryError):
+            diagnostic = error.diagnostic
         elif isinstance(error, ImportError):
             diagnostic = 'Missing dependencies. Run: python -m pip install -e "."'
-        elif args.safe_diagnostics and isinstance(error, DeliveryAuthenticationError):
-            diagnostic = "SMTP authentication failed. Check EMAIL_FROM and SMTP_PASSWORD."
         elif not args.safe_diagnostics:
             if not isinstance(error, (ValueError, OSError)):
                 raise
