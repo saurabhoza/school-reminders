@@ -36,13 +36,12 @@ jobs:
         env:
           WEEK_START: ${{ inputs.week_start }}
           SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
-          EMAIL_FROM: ${{ secrets.EMAIL_FROM || 's.oza0207@gmail.com' }}
           EMAIL_TO: ${{ secrets.EMAIL_TO || 's.oza0207@gmail.com' }}
           SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
         run: |
           set -euo pipefail
           echo '[weekly] Checking required workflow settings.'
-          bash .github/scripts/check-digest-settings.sh
+          source .github/scripts/configure-digest-settings.sh
           args=()
           if [[ -n "$WEEK_START" ]]; then
             args+=(--week-start "$WEEK_START")

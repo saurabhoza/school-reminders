@@ -263,17 +263,17 @@ message belongs to.
    GitHub repository, open **Settings → Secrets and variables → Actions**.
 2. Under **Secrets**, create `GMAIL_TOKEN_JSON` with the complete contents of
    the authorized `.secrets/token.json` (including its refresh token). Add
-   `EMAIL_FROM`, `EMAIL_TO` and `SMTP_PASSWORD` as separate secrets using the
-   SMTP settings above. If Google revokes the grant, authorize locally again
-   and replace the token secret.
+   `SMTP_PASSWORD` for the sending account configured in the shared workflow
+   setup. If Google revokes the grant, authorize locally again and replace the
+   token secret.
 3. Under **Variables**, set `SCHOOL_SENDER` to the school's exact From address.
    You can also set it as a repository secret under **Secrets**. If both are
    present, the repository variable takes precedence. Use the repository
    settings because the workflow job has no GitHub environment assigned.
-   The workflow uses its configured Gmail sender and recipient and the shared
-   SMTP default `smtp.gmail.com:465`. Both digest workflows pass `SUPABASE_DB_URL`
-   directly to the shared database connector and use the same check for required
-   SMTP and Supabase settings before starting the job.
+   Both digest workflows use the Gmail sender in
+   `.github/scripts/configure-digest-settings.sh` and the shared SMTP default
+   `smtp.gmail.com:465`. They pass `SUPABASE_DB_URL` directly to the shared
+   database connector and check required settings before starting each job.
    To include extracted notice titles and audiences, set `CLASSIFY_NOTICES` to
    `true` and add a `GROQ_API_KEY` secret. This opts in to sending the subject,
    body and linked Sway newsletter text to Groq on each run.
@@ -326,8 +326,9 @@ python -m school_reminders.schedulers.weekly.weekly_reminder --week-start 2026-1
 ```
 
 In GitHub Actions, the workflow uses the `SUPABASE_DB_URL` and `SMTP_PASSWORD`
-repository secrets. It defaults to the daily workflow's SMTP addresses and accepts
-`EMAIL_FROM` and `EMAIL_TO` repository secrets as overrides. For a manual run, use
+repository secrets and the shared Gmail sender. The daily recipient is also the
+weekly default. Set the `EMAIL_TO` repository secret to deliver the weekly digest
+to a different recipient. For a manual run, use
 **Actions → Weekly school reminders → Run workflow** and optionally supply a Monday.
 Each successful run sends a fresh email for the selected week.
 The **Email the weekly reminders** step streams `[weekly]` logs for the Supabase

@@ -38,7 +38,6 @@ jobs:
           SCHOOL_SENDER: ${{ vars.SCHOOL_SENDER || secrets.SCHOOL_SENDER }}
           GMAIL_TOKEN_JSON: ${{ secrets.GMAIL_TOKEN_JSON }}
           EMAIL_ENABLED: 'true'
-          EMAIL_FROM: s.oza0207@gmail.com
           EMAIL_TO: s.oza0207@gmail.com
           SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
           SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
@@ -48,7 +47,7 @@ jobs:
           echo "[scan] Checking required workflow settings."
           : "${SCHOOL_SENDER:?Set SCHOOL_SENDER under Settings > Secrets and variables > Actions as a repository variable or secret. This job has no GitHub environment.}"
           : "${GMAIL_TOKEN_JSON:?Set the GMAIL_TOKEN_JSON repository secret}"
-          bash .github/scripts/check-digest-settings.sh
+          source .github/scripts/configure-digest-settings.sh
           : "${GROQ_API_KEY:?Set the GROQ_API_KEY repository secret}"
           umask 077
           private_dir=$(mktemp -d "$RUNNER_TEMP/digest.XXXXXXXX")
