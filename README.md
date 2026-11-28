@@ -240,11 +240,12 @@ Environment variables take precedence over the file. Gmail scanning continues
 to use its separate read-only OAuth credentials.
 
 Run the usual scan command. After the scan and any requested export finish, the
-app sends one plain-text email with the count, dates, and subjects when matching
-emails are found. Classified scans include notice titles and audience labels.
-Each classified message section includes its mail title, mail date, Groq summary,
-event dates, audience and the verified evidence quotes used for each notice.
-Empty scans report that no digest was sent.
+app sends one plain-text digest with the number of school emails scanned and
+each email's date and subject. With `--classify`, each email lists its verified
+notices with event dates, audience labels and evidence quotes. Scans without
+`--classify` include a readable email text preview of up to 240 characters.
+An email with no findings is marked `No content found`. A scan with zero
+matching emails still sends a digest with the zero count and `No content found`.
 A failed scan or export skips delivery. An SMTP failure returns an error and
 preserves the export. Rerunning a successful scan sends a fresh digest.
 Set `EMAIL_ENABLED=false` to disable sending.
@@ -252,10 +253,10 @@ Set `EMAIL_ENABLED=false` to disable sending.
 ## Daily digest on GitHub Actions
 
 The **Daily school digest** workflow runs at **07:17 Europe/London** and emails
-one digest for the previous London calendar day when matching messages are
-found. It includes each message's date and subject, followed by the Groq findings
-and verified evidence. On quiet days, no email is sent. Gmail receipt time
-determines which day a message belongs to.
+one digest for the previous London calendar day, including days with zero
+matching messages. It includes each message's date and subject, followed by the
+Groq findings and verified evidence. Gmail receipt time determines which day a
+message belongs to.
 
 1. Complete Gmail authorization locally using the steps above. In the private
    GitHub repository, open **Settings → Secrets and variables → Actions**.

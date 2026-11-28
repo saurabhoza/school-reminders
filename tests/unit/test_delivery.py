@@ -2,6 +2,7 @@ import os
 import tempfile
 import unittest
 from contextlib import redirect_stdout
+from dataclasses import replace
 from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
@@ -49,7 +50,7 @@ class EmailDeliveryTests(unittest.TestCase):
             args = ["--sender", "school@example.com", "--output", str(output)]
             def check_export(lines):
                 self.assertIn("private body", output.read_text())
-                self.assertIn("1 matching email(s).", lines)
+                self.assertIn("Scanned 1 email.", lines)
             send.side_effect = check_export
             self.assertEqual(main(args), 0)
             with patch("school_reminders.cli._export_messages", side_effect=OSError("failed")):
@@ -67,16 +68,48 @@ class EmailDeliveryTests(unittest.TestCase):
         self.assertIsNone(read.call_args.args[2])
         start, end = read.call_args.kwargs["received_between"]
         self.assertEqual(end - start, 25 * 3600)
-        self.assertIn("1 matching email(s) received on 2026-10-25 (Europe/London).", send.call_args.args[0])
+        self.assertIn("Scanned 1 email for 2026-10-25 (Europe/London).", send.call_args.args[0])
 
-    def test_empty_scan_logs_delivery_skip(self):
-        with redirect_stdout(StringIO()) as log, patch("school_reminders.cli.connect"), patch(
-            "school_reminders.cli.read_messages", return_value=[]
-        ), patch.object(EmailDelivery, "send") as send:
-            self.assertEqual(main(["--sender", "school@example.com", "--safe-diagnostics"]), 0)
-        send.assert_not_called()
-        self.assertIn("Skipping digest delivery because no emails matched.", log.getvalue())
+    def test_empty_scheduled_scan_sends_digest_without_opening_model_or_database(self):
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            redirect_stdout(StringIO()) as log,
+            patch("school_reminders.cli.connect"),
+            patch("school_reminders.cli.read_messages", return_value=[]),
+            patch("school_reminders.cli.GroqNoticeModel.open") as open_model,
+            patch("school_reminders.cli.connect_database") as open_database,
+            patch("school_reminders.email.delivery.smtplib.SMTP_SSL") as connect_smtp,
+        ):
+            output = Path(folder) / "scan.json"
+            args = ["--sender", "school@example.com", "--received-day", "2026-10-25",
+                    "--non-interactive", "--safe-diagnostics", "--classify", "--store", "--output", str(output)]
+            self.assertEqual(main(args), 0)
+            self.assertEqual(output.read_text(), "[]")
+        open_model.assert_not_called()
+        open_database.assert_not_called()
+        smtp = connect_smtp.return_value.__enter__.return_value
+        smtp.send_message.assert_called_once()
+        digest, = smtp.send_message.call_args.args
+        self.assertEqual(digest.get_content(), "Scanned 0 emails for 2026-10-25 (Europe/London).\n\nNo content found\n")
+        self.assertIn("SMTP server accepted the scan digest.", log.getvalue())
         self.assertTrue(log.getvalue().endswith("[scan] Scan complete.\n"))
+
+    def test_unclassified_digest_includes_bounded_text_preview_and_marks_empty_body(self):
+        first = replace(normalize_message(resource("Bring a coat. " * 100)), date="25 Oct 2026")
+        second = replace(normalize_message(resource("   ")), subject="Empty email", date="26 Oct 2026")
+        with patch("school_reminders.cli.connect"), patch(
+            "school_reminders.cli.read_messages", return_value=[first, second]
+        ), patch.object(EmailDelivery, "send") as send, patch("builtins.print"):
+            self.assertEqual(main(["--sender", "school@example.com"]), 0)
+
+        count, _, first_heading, preview_line, second_heading, empty_line = send.call_args.args[0]
+        self.assertEqual(count, "Scanned 2 emails.")
+        self.assertEqual(first_heading, "25 Oct 2026 | Year 4 trip")
+        self.assertTrue(preview_line.startswith("  Email text preview: Bring a coat."))
+        self.assertTrue(preview_line.endswith(" …"))
+        self.assertLessEqual(len(preview_line.split(": ", 1)[1]), 240)
+        self.assertEqual(second_heading, "26 Oct 2026 | Empty email")
+        self.assertEqual(empty_line, "  No content found")
 
     def test_safe_diagnostics_hide_provider_errors(self):
         args = ["--sender", "school@example.com", "--safe-diagnostics", "--non-interactive"]

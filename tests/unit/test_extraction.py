@@ -342,13 +342,42 @@ class ExtractionTests(unittest.TestCase):
             self.assertEqual(main(args), 0)
             client.assert_not_called()
             self.assertEqual(main(args + ["--classify"]), 0)
-            display.assert_any_call("(no date) | Year 4 trip")
-            display.assert_any_call("  - 12 May — Bring outdoor clothes | Oak (Year 4)")
+            display.assert_any_call("Mail title: Year 4 trip")
+            display.assert_any_call(
+                "  - Bring outdoor clothes | Event date: 12 May | Audience: Oak (Year 4) | Evidence: hats &amp; coats"
+            )
             previous = output.read_bytes()
             self.assertEqual(json.loads(previous)[0]["message_id"], self.message.message_id)
             self.result = {"unexpected": True}
             self.assertEqual(main(args + ["--classify"]), 1)
             self.assertEqual(output.read_bytes(), previous)
+
+    def test_classified_digest_includes_findings_and_marks_email_without_notices(self):
+        first = replace(self.message, date="20 Nov 2026")
+        second = replace(self.message, message_id="m2", subject="School update", date="21 Nov 2026")
+        self.responses = iter([self.result, {"notices": []}])
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            redirect_stdout(StringIO()),
+            patch("school_reminders.cli.connect"),
+            patch("school_reminders.cli.read_messages", return_value=[first, second]),
+            patch("school_reminders.cli.EmailDelivery.configured") as delivery,
+            patch.object(GroqNoticeModel, "open") as open_model,
+        ):
+            open_model.return_value.__enter__.return_value = self.model
+            args = ["--sender", "school@example.com", "--classify", "--safe-diagnostics",
+                    "--output", str(Path(folder) / "scan.json")]
+            self.assertEqual(main(args), 0)
+
+        send = delivery.return_value.send
+        send.assert_called_once()
+        self.assertEqual(send.call_args.args[0], [
+            "Scanned 2 emails.", "",
+            "Mail title: Year 4 trip", "Mail date: 20 Nov 2026", "Groq summary:",
+            "  - Bring outdoor clothes | Event date: 12 May | Audience: Oak (Year 4) | Evidence: hats &amp; coats",
+            "Mail title: School update", "Mail date: 21 Nov 2026", "Groq summary:",
+            "  No content found",
+        ])
 
     def test_display_mixed_audiences_and_empty_messages(self):
         self.result["notices"].extend([
@@ -362,7 +391,9 @@ class ExtractionTests(unittest.TestCase):
             _print_classification(replace(self.message, date="20 Nov 2026"), notices)
             _print_classification(replace(self.message, subject="Second email"), [])
         lines = output.getvalue().splitlines()
-        self.assertEqual(lines[0], "20 Nov 2026 | Year 4 trip")
-        self.assertEqual([line.split(" | ")[1] for line in lines[1:5]],
-                         ["Oak (Year 4)", "Year 4", "Whole school", "Audience unclear (needs review)"])
-        self.assertEqual(lines[5:], ["(no date) | Second email", "  No notices identified."])
+        self.assertEqual(lines[:3], ["Mail title: Year 4 trip", "Mail date: 20 Nov 2026", "Groq summary:"])
+        self.assertEqual([line.split(" | ")[2] for line in lines[3:7]],
+                         ["Audience: Oak (Year 4)", "Audience: Year 4", "Audience: Whole school",
+                          "Audience: Audience unclear (needs review)"])
+        self.assertEqual(lines[7:], ["Mail title: Second email", "Mail date: (no date)", "Groq summary:",
+                                     "  No content found"])

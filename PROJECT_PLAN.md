@@ -94,6 +94,9 @@ allowance and spending controls before enabling the workflow.
 - [ ] Test a scheduled synthetic run and a repeated run before enabling live mail.
 
 - [x] Send one plain-text email digest after a completed scan and requested export.
+  Include the scan count, message subjects and dates, and classified findings or
+  readable text previews. Send zero-count digests and mark absent findings as
+  `No content found`.
   The SMTP sender and recipient are configured separately from read-only Gmail OAuth.
 - [ ] Verify live delivery with the configured sender and recipient.
 - [ ] Agree event reminder timing.

@@ -16,6 +16,10 @@ if TYPE_CHECKING:
     from psycopg import Connection
 
 
+class DatabaseConnectionError(ValueError):
+    """A database connection failure with a safe diagnostic for logs."""
+
+
 def save_email_and_reminders(
     connection: Connection,
     message: EmailMessage,
@@ -112,9 +116,24 @@ def connect_database() -> Connection:
 
     configuration_path = Path(".secrets/supabase_config.py")
     if not configuration_path.is_file():
-        raise FileNotFoundError("Create .secrets/supabase_config.py with SUPABASE_DB_URL.")
+        raise DatabaseConnectionError("Local Supabase connection config was not created.")
     configuration = runpy.run_path(str(configuration_path))
     database_url = configuration.get("SUPABASE_DB_URL")
     if not isinstance(database_url, str) or not database_url.startswith(("postgresql://", "postgres://")):
-        raise ValueError("SUPABASE_DB_URL must be a PostgreSQL connection string from Supabase Connect.")
-    return psycopg.connect(database_url, connect_timeout=15)
+        raise DatabaseConnectionError(
+            "SUPABASE_DB_URL is not a PostgreSQL connection string. Use the Supabase Session pooler URI."
+        )
+    try:
+        return psycopg.connect(database_url, connect_timeout=15)
+    except psycopg.Error as error:
+        code = error.sqlstate
+        if code in {"28P01", "28000"}:
+            detail = "Postgres rejected authentication. Check the database password and pooler username."
+        elif code == "3D000":
+            detail = "Postgres could not find the database named in the connection URI."
+        elif code and code.startswith("08"):
+            detail = "The Postgres connection failed. Check the pooler host, port, network access and SSL settings."
+        else:
+            detail = "The Postgres connection failed. Check the Session pooler URI and database password."
+        safe_code = f" (SQLSTATE {code})" if code else ""
+        raise DatabaseConnectionError(f"{detail}{safe_code}") from error

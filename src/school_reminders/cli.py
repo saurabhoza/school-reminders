@@ -9,6 +9,7 @@ from contextlib import ExitStack, nullcontext
 from datetime import date, datetime, time, timedelta
 from pathlib import Path
 from tempfile import NamedTemporaryFile
+from textwrap import shorten
 from typing import TextIO
 from zoneinfo import ZoneInfo
 
@@ -18,7 +19,7 @@ from school_reminders.email.gmail import connect, read_messages, validate_sender
 from school_reminders.email.sway import read_newsletters
 from school_reminders.extraction import extract_notices
 from school_reminders.groq_model import GroqNoticeModel
-from school_reminders.persistence import connect_database, save_email_and_reminders
+from school_reminders.persistence import DatabaseConnectionError, connect_database, save_email_and_reminders
 
 
 class _ScanProgress:
@@ -65,7 +66,7 @@ def _print_classification(
         "Groq summary:",
     ]
     if not notices:
-        lines.append("  No notices identified in this email.")
+        lines.append("  No content found")
     for notice in notices:
         audience = notice["audience"]
         groups = list(audience["years"])
@@ -166,12 +167,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         with ExitStack() as resources:
             model = None
             database = None
-            if args.classify:
-                progress.start("Initializing Groq.", "Could not initialize the Groq classifier. Check GROQ_API_KEY.")
-                model = resources.enter_context(GroqNoticeModel.open())
-            if args.store:
-                progress.start("Connecting to Supabase.", "Could not connect to Supabase. Check SUPABASE_DB_URL.")
-                database = resources.enter_context(connect_database())
             progress.start("Connecting to Gmail with read-only OAuth.",
                            "Gmail OAuth setup or refresh failed. Check GMAIL_TOKEN_JSON and reauthorize locally if needed.")
             service = connect(None if args.non_interactive else args.credentials, args.token)
@@ -186,6 +181,12 @@ def main(argv: Sequence[str] | None = None) -> int:
             else:
                 messages = read_messages(service, sender, args.limit or 20)
             progress.report(f"Found {len(messages)} matching email(s).")
+            if messages and args.classify:
+                progress.start("Initializing Groq.", "Could not initialize the Groq classifier. Check GROQ_API_KEY.")
+                model = resources.enter_context(GroqNoticeModel.open())
+                if args.store:
+                    progress.start("Connecting to Supabase.", "Could not connect to Supabase. Check SUPABASE_DB_URL.")
+                    database = resources.enter_context(connect_database())
             lines = []
             if args.output:
                 lines = _export_messages(
@@ -198,26 +199,29 @@ def main(argv: Sequence[str] | None = None) -> int:
             else:
                 if not args.safe_diagnostics:
                     _print_summary(messages)
-                lines = [_email_heading(message) for message in messages]
+                if delivery is not None:
+                    for message in messages:
+                        preview = shorten(message.text, width=240, placeholder=" …")
+                        lines.append(_email_heading(message))
+                        lines.append(f"  Email text preview: {preview}" if preview else "  No content found")
             progress.diagnostic = "Could not close scan resources."
-        if delivery and messages:
+        if delivery is not None:
             progress.start("Sending digest via SMTP.",
                            "SMTP delivery failed. Check SMTP_HOST and SMTP_PORT, then check your inbox before retrying.")
-            period = f" received on {args.received_day} (Europe/London)" if args.received_day else ""
-            delivery.send([f"{len(messages)} matching email(s){period}.", "", *lines])
+            period = f" for {args.received_day} (Europe/London)" if args.received_day else ""
+            email_label = "email" if len(messages) == 1 else "emails"
+            summary = f"Scanned {len(messages)} {email_label}{period}."
+            delivery.send([summary, "", *(lines or ["No content found"])])
             print("SMTP server accepted the scan digest.")
-        elif delivery:
-            if args.safe_diagnostics:
-                progress.report("Skipping digest delivery because no emails matched.")
-            else:
-                print("No matching emails found. No digest sent.")
         else:
             progress.report("Digest delivery is disabled.")
         progress.report("Scan complete.")
         return 0
     except Exception as error:
         diagnostic = progress.diagnostic
-        if isinstance(error, ImportError):
+        if isinstance(error, DatabaseConnectionError):
+            diagnostic = str(error)
+        elif isinstance(error, ImportError):
             diagnostic = 'Missing dependencies. Run: python -m pip install -e "."'
         elif args.safe_diagnostics and isinstance(error, DeliveryAuthenticationError):
             diagnostic = "SMTP authentication failed. Check EMAIL_FROM and SMTP_PASSWORD."
