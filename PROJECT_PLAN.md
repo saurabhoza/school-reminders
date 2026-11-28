@@ -98,6 +98,10 @@ allowance and spending controls before enabling the workflow.
   readable text previews. Send zero-count digests and mark absent findings as
   `No content found`.
   The SMTP sender and recipient are configured separately from read-only Gmail OAuth.
+- [x] Build the Sunday evening weekly job to email active Supabase reminders for
+  the upcoming London school week. Include year and class, verified details, and
+  source email subject and receipt date where available. Send an empty digest
+  when the week contains no scheduled reminders.
 - [ ] Verify live delivery with the configured sender and recipient.
 - [ ] Agree event reminder timing.
 - [ ] Add incremental checkpoints and safe automated catch-up after missed runs.

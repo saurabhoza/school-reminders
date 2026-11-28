@@ -225,7 +225,6 @@ python -m unittest discover -s tests/unit -v
 Append the following settings to the existing private `.secrets/.env`:
 
 ```dotenv
-EMAIL_ENABLED=true
 EMAIL_FROM=your-sending-account@gmail.com
 EMAIL_TO=your-recipient@example.com
 SMTP_PASSWORD=your-app-password
@@ -239,7 +238,8 @@ with its implicit-TLS host and port, using the sender address as the login.
 Environment variables take precedence over the file. Gmail scanning continues
 to use its separate read-only OAuth credentials.
 
-Run the usual scan command. After the scan and any requested export finish, the
+Set `EMAIL_ENABLED=true` for the daily scan, then run the usual scan command.
+After the scan and any requested export finish, the
 app sends one plain-text digest with the number of school emails scanned and
 each email's date and subject. With `--classify`, each email lists its verified
 notices with event dates, audience labels and evidence quotes. Scans without
@@ -293,6 +293,43 @@ from progress lines unless the flag is supplied. The CLI writes
 progress to stderr locally and to stdout with `--safe-diagnostics`, so the
 workflow can suppress provider stderr. GitHub may delay scheduled runs under load.
 [GitHub schedule documentation](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule)
+
+## Weekly reminders by email
+
+The **Weekly school reminders** workflow runs on Sundays at **18:17 Europe/London**.
+It reads active reminders from Supabase for the upcoming Monday–Sunday week across
+all year groups. The email lists reminders in date order with their year and class,
+verified details from the source, and the source email's subject and London receipt
+date when available. Details such as times, locations, instructions and deadlines
+appear when included in the saved quotes. An empty week shows `0 reminders this week`
+and `No content found`.
+
+The scheduler uses a saved calendar date when present. For an older date quote
+with no year, it uses the September–August school year of the source email.
+Reminders with unresolved dates, such as a weekday that conflicts with the
+resolved date or a yearless quote that cannot be placed on or after its source
+email date, count toward the date review total. Completed and cancelled reminders
+are excluded.
+
+The weekly scheduler always sends a digest after a successful read. It requires
+the SMTP settings above and either `SUPABASE_DB_URL` in the environment or
+`.secrets/supabase_config.py` configured. In a source checkout, the scheduler
+can find the project's `.secrets` files when launched from another working
+directory, including from PyCharm. Omit `--week-start` to use the upcoming London
+week. On Monday, the default starts that day.
+
+```sh
+python -m school_reminders.schedulers.weekly.weekly_reminder --week-start 2026-11-30
+```
+
+In GitHub Actions, the workflow uses the `SUPABASE_DB_URL` and `SMTP_PASSWORD`
+repository secrets. It defaults to the daily workflow's SMTP addresses and accepts
+`EMAIL_FROM` and `EMAIL_TO` repository secrets as overrides. For a manual run, use
+**Actions → Weekly school reminders → Run workflow** and optionally supply a Monday.
+Each successful run sends a fresh email for the selected week.
+The **Email the weekly reminders** step streams `[weekly]` logs for the Supabase
+read, reminder counts, date selection, digest formatting, and SMTP acceptance.
+The logs use aggregate counts for reminder data and keep email content private.
 
 ## Python development guidance
 

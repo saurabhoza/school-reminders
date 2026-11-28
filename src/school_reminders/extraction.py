@@ -2,9 +2,9 @@
 
 import re
 from collections.abc import Iterator
-from datetime import datetime
 
 from school_reminders.domain.audience import CLASS_YEARS, ROSTER
+from school_reminders.domain.calendar_date import parse_calendar_date
 from school_reminders.domain.email_message import EmailMessage
 from school_reminders.email.notices import Segment, content_segments, source_segments
 from school_reminders.email.sway import canonical_sway_url, newsletters_from_content, read_newsletters
@@ -26,33 +26,8 @@ def _verify(citation: Citation, segments: list[Segment]) -> dict:
     return dict(source=part.source, start=start, end=start + len(citation.quote), quote=citation.quote)
 
 
-def _calendar_date(text: str) -> bool:
-    """Accept a calendar day and month; validate yearless dates against a leap year."""
-    text = re.sub(
-        r"^(?:Mon(?:day)?|Tue(?:sday)?|Wed(?:nesday)?|Thu(?:rsday)?|Fri(?:day)?|Sat(?:urday)?|Sun(?:day)?)"
-        r"\.?\s*,?\s+", "", text.strip(), flags=re.I,
-    )
-    text = re.sub(r"(?<=\d)(?:st|nd|rd|th)\b", "", text.strip(), flags=re.I)
-    text = re.sub(r"\bSept\b", "Sep", text, flags=re.I)
-    text = " ".join(text.replace(",", " ").split())
-    numeric = text.replace(".", "/").replace("-", "/")
-    for value, formats in (
-        (numeric, ("%Y/%m/%d", "%d/%m/%Y", "%d/%m/%y")),
-        (numeric + "/2000", ("%d/%m/%Y",)),
-        (text, ("%d %B %Y", "%d %b %Y", "%B %d %Y", "%b %d %Y")),
-        (text + " 2000", ("%d %B %Y", "%d %b %Y", "%B %d %Y", "%b %d %Y")),
-    ):
-        for fmt in formats:
-            try:
-                datetime.strptime(value, fmt)
-            except ValueError:
-                continue
-            return True
-    return False
-
-
 def _validated_notice(notice: Notice, segments: list[Segment]) -> dict | None:
-    if notice.date_evidence is None or not _calendar_date(notice.date_evidence.quote):
+    if notice.date_evidence is None or parse_calendar_date(notice.date_evidence.quote) is None:
         return None
     date_evidence = _verify(notice.date_evidence, segments)
     if not notice.title.strip() or not notice.evidence:
@@ -162,7 +137,7 @@ def _participation_days(source: str, text: str) -> Iterator[dict]:
         text, re.I | re.M,
     )
     for match in headings:
-        if not _calendar_date(match["date"]):
+        if parse_calendar_date(match["date"]) is None:
             continue
         def citation(start: int, end: int) -> dict:
             return dict(source=source, start=start, end=end, quote=text[start:end])

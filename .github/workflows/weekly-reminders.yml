@@ -1,0 +1,53 @@
+name: Weekly school reminders
+
+on:
+  schedule:
+    - cron: '17 18 * * 0'
+      timezone: Europe/London
+  workflow_dispatch:
+    inputs:
+      week_start:
+        description: 'Monday (YYYY-MM-DD), defaults to the upcoming week'
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: weekly-school-reminders
+  cancel-in-progress: false
+
+jobs:
+  weekly-reminders:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install application
+        run: python -m pip install -e .
+      - name: Email the weekly reminders
+        shell: bash
+        env:
+          WEEK_START: ${{ inputs.week_start }}
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          EMAIL_FROM: ${{ secrets.EMAIL_FROM || 's.oza0207@gmail.com' }}
+          EMAIL_TO: ${{ secrets.EMAIL_TO || 's.oza0207@gmail.com' }}
+          SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
+          SMTP_HOST: smtp.gmail.com
+          SMTP_PORT: '465'
+        run: |
+          set -euo pipefail
+          echo '[weekly] Checking required workflow settings.'
+          : "${SUPABASE_DB_URL:?Set the SUPABASE_DB_URL repository secret}"
+          : "${SMTP_PASSWORD:?Set the SMTP_PASSWORD repository secret}"
+          args=()
+          if [[ -n "$WEEK_START" ]]; then
+            args+=(--week-start "$WEEK_START")
+          fi
+          python -u -m school_reminders.schedulers.weekly.weekly_reminder "${args[@]}"

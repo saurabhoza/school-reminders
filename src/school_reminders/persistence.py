@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import json
 import hashlib
+import os
 import runpy
 import uuid
 from datetime import datetime, timezone
-from pathlib import Path
 from typing import TYPE_CHECKING
 
 from school_reminders.domain.email_message import EmailMessage
+from school_reminders.local_config import local_secret_path
 
 if TYPE_CHECKING:
     from psycopg import Connection
@@ -111,14 +112,15 @@ def _save_source_and_reminders(
 
 
 def connect_database() -> Connection:
-    """Open one short-lived Postgres connection for a scheduled scan."""
+    """Use the environment or local configuration to open a Postgres connection."""
     import psycopg
 
-    configuration_path = Path(".secrets/supabase_config.py")
-    if not configuration_path.is_file():
-        raise DatabaseConnectionError("Local Supabase connection config was not created.")
-    configuration = runpy.run_path(str(configuration_path))
-    database_url = configuration.get("SUPABASE_DB_URL")
+    database_url = os.getenv("SUPABASE_DB_URL")
+    if not database_url:
+        configuration_path = local_secret_path("supabase_config.py")
+        if not configuration_path.is_file():
+            raise DatabaseConnectionError("Set SUPABASE_DB_URL or create .secrets/supabase_config.py.")
+        database_url = runpy.run_path(str(configuration_path)).get("SUPABASE_DB_URL")
     if not isinstance(database_url, str) or not database_url.startswith(("postgresql://", "postgres://")):
         raise DatabaseConnectionError(
             "SUPABASE_DB_URL is not a PostgreSQL connection string. Use the Supabase Session pooler URI."
