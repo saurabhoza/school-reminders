@@ -1,4 +1,4 @@
-"""Search approved archived passages from a local operator terminal."""
+"""Search archived passages from a local operator terminal."""
 
 import argparse
 import sys
@@ -11,7 +11,7 @@ from school_reminders.rag.repository import search_passages
 
 def main(argv: Sequence[str] | None = None) -> int:
     """Embed a question locally and print the ranked excerpts from Supabase."""
-    parser = argparse.ArgumentParser(description="Search approved school mail passages using local embeddings.")
+    parser = argparse.ArgumentParser(description="Search archived school mail passages using local embeddings.")
     parser.add_argument("question", help="Question to search for")
     parser.add_argument("--limit", type=int, default=5, help="Maximum number of passages to show")
     parser.add_argument("--gmail-message-id", help="Restrict the search to one archived Gmail message")
@@ -39,7 +39,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 1
 
     if not matches:
-        print("No approved passages with compatible embeddings found.")
+        print("No passages with compatible embeddings found.")
     for match in matches:
         print(
             f"Passage {match.passage_id} | cosine similarity {match.similarity:.4f} | "

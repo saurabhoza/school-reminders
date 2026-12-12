@@ -15,11 +15,11 @@ from school_reminders.domain.email_message import EmailMessage as ArchivedEmail
 from school_reminders.email.mime import normalize_message
 
 
-def sample_mail(message_id: str, body: str) -> ArchivedEmail:
+def sample_mail(message_id: str, body: str, subject: str = "Synthetic museum trip notice") -> ArchivedEmail:
     """Build a synthetic message through the normal MIME parser."""
     message = EmailMessage()
     message["From"] = "School test <school@example.com>"
-    message["Subject"] = "Synthetic museum trip notice"
+    message["Subject"] = subject
     message.set_content(body)
     return normalize_message({
         "id": message_id,
@@ -33,6 +33,42 @@ def sample_mail(message_id: str, body: str) -> ArchivedEmail:
     "Set SCHOOL_CHAT_SUPABASE_LIVE_TEST=1 to use the configured Supabase project.",
 )
 class HybridSearchLiveTests(unittest.IsolatedAsyncioTestCase):
+    async def test_free_form_question_finds_a_different_school_topic(self):
+        from school_reminders.database import connect_database
+        from school_reminders.rag import chat_local
+        from school_reminders.rag.embeddings import MODEL_ID, embed_passages
+        from school_reminders.rag.repository import PendingEmbedding, archive_mail, save_embeddings
+
+        source_id = f"synthetic-swimming-{uuid4().hex}"
+        quote = "Please bring a towel and swimwear for Thursday swimming."
+        question = "What do the children need for swimming?"
+        passage_vector, query_vector = embed_passages([quote, question.casefold().rstrip("?")])
+        token = token_urlsafe(32)
+        with connect_database() as connection, connection.transaction(force_rollback=True):
+            self.assertEqual(archive_mail(connection, [sample_mail(source_id, quote, "Swimming lessons")]), 1)
+            row = connection.execute(
+                "SELECT id, body FROM public.mail_passages WHERE gmail_message_id = %s", (source_id,),
+            ).fetchone()
+            self.assertEqual(save_embeddings(connection, [PendingEmbedding(*row)], [passage_vector], MODEL_ID), 1)
+            with patch.dict(
+                "os.environ", SCHOOL_CHAT_LOCAL_TOKEN=token, SCHOOL_CHAT_SAMPLE_GMAIL_IDS=source_id,
+                SCHOOL_CHAT_ARCHIVE_SENDER="", SCHOOL_CHAT_LOCAL_NO_AUTH="",
+            ):
+                app = chat_local.create_local_app()
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app), base_url="http://test",
+                headers={"Authorization": f"Bearer {token}"},
+            ) as client:
+                with (
+                    patch.object(chat_local, "connect_database", side_effect=lambda: nullcontext(connection)),
+                    patch.object(chat_local, "embed_passages", return_value=[query_vector]),
+                ):
+                    response = await client.post("/api/v1/chat/query", json={"message": question})
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.json()["answer"], quote)
+            citation, = response.json()["citations"]
+            self.assertEqual(citation["email"]["subject"], "Swimming lessons")
+
     async def test_rankings_and_citations_against_synthetic_mail(self):
         from school_reminders.database import connect_database
         from school_reminders.rag import chat_local
@@ -42,7 +78,7 @@ class HybridSearchLiveTests(unittest.IsolatedAsyncioTestCase):
         )
 
         base = f"synthetic-hybrid-{uuid4().hex}"
-        oak, maple, whole, draft = (f"{base}-{suffix}" for suffix in ("oak", "maple", "whole", "draft"))
+        oak, maple, whole, excluded = (f"{base}-{suffix}" for suffix in ("oak", "maple", "whole", "excluded"))
         bodies = {
             oak: "Oak class museum trip. Oak class will visit on 24 May 2027. Bring a refillable water bottle. Lunch is provided.",
             maple: "Maple class museum trip on 25 May 2027. Send food for the museum trip. Bring a packed lunch and a warm coat.",
@@ -64,32 +100,32 @@ class HybridSearchLiveTests(unittest.IsolatedAsyncioTestCase):
         with connect_database() as connection, connection.transaction(force_rollback=True):
             messages = [sample_mail(source_id, body) for source_id, body in bodies.items()]
             self.assertEqual(archive_mail(connection, messages), len(bodies))
-            self.assertEqual(archive_mail(connection, [sample_mail(draft, "Unapproved: " + bodies[oak])]), 1)
-            approved = connection.execute(
-                """
-                UPDATE public.mail_passages SET approved_at = clock_timestamp()
-                WHERE gmail_message_id = ANY(%s::text[])
-                RETURNING id, body, approved_at, gmail_message_id
-                """,
-                (list(source_ids),),
-            ).fetchall()
-            approved_by_source = {
-                source_id: PendingEmbedding(passage_id, body, timestamp)
-                for passage_id, body, timestamp, source_id in approved
+            self.assertEqual(archive_mail(connection, [sample_mail(excluded, "Private: " + bodies[oak])]), 1)
+            pending_by_source = {
+                source_id: PendingEmbedding(passage_id, body)
+                for passage_id, body, source_id in connection.execute(
+                    """
+                    SELECT id, body, gmail_message_id FROM public.mail_passages
+                    WHERE gmail_message_id = ANY(%s::text[]) AND embedding IS NULL
+                    """,
+                    (list(source_ids),),
+                )
             }
+            self.assertEqual(set(pending_by_source), set(source_ids))
             self.assertEqual(save_embeddings(
-                connection, [approved_by_source[source_id] for source_id in source_ids],
+                connection, [pending_by_source[source_id] for source_id in source_ids],
                 embeddings[:len(bodies)], MODEL_ID,
             ), len(bodies))
             self.assertEqual(
                 hybrid_search_passages(
                     connection, texts[0], query_vectors[texts[0]], MODEL_ID, limit=1,
-                    gmail_message_ids=(maple, draft), class_phrase="oak class",
+                    gmail_message_ids=(maple,), class_phrase="oak class",
                 ),
                 [],
             )
             with patch.dict(
-                "os.environ", SCHOOL_CHAT_LOCAL_TOKEN=token, SCHOOL_CHAT_SAMPLE_GMAIL_IDS=",".join((*source_ids, draft)),
+                "os.environ", SCHOOL_CHAT_LOCAL_TOKEN=token, SCHOOL_CHAT_SAMPLE_GMAIL_IDS=",".join(source_ids),
+                SCHOOL_CHAT_ARCHIVE_SENDER="", SCHOOL_CHAT_LOCAL_NO_AUTH="",
             ):
                 app = chat_local.create_local_app()
             async with httpx.AsyncClient(
@@ -100,7 +136,10 @@ class HybridSearchLiveTests(unittest.IsolatedAsyncioTestCase):
                 # Share the open transaction so the API can see the temporary rows.
                 with (
                     patch.object(chat_local, "connect_database", side_effect=lambda: nullcontext(connection)),
-                    patch.object(chat_local, "embed_passages", side_effect=lambda inputs: [query_vectors[inputs[0]]]),
+                    patch.object(
+                        chat_local, "embed_passages",
+                        side_effect=lambda inputs, *, truncate: [query_vectors[inputs[0]]],
+                    ),
                 ):
                     for (question, expected), text in zip(questions, texts, strict=True):
                         vector_matches = [

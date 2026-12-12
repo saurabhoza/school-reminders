@@ -4,11 +4,12 @@
 
 The first ingestion slice is implemented. The opt-in daily digest run archives
 the email body before extraction. A separate job in the same workflow embeds
-explicitly approved passages without reading Gmail again. The local operator
+pending passages without reading Gmail again. The local operator
 command searches those passages by semantic similarity. The chat API has a
-scripted demo and a local preview that combines keyword and vector ranking
-across approved synthetic Supabase emails. The history cursor, Sway archiving, automated publication policy and chat
-over real school data remain future work.
+scripted demo and a loopback-only operator preview that combines keyword and
+vector ranking across configured synthetic Supabase emails or an exact archived
+school sender. The Gmail history cursor, Sway archiving and parent-facing
+chat remain future work.
 
 Archive every matching school email before running extraction. Use the existing Supabase Postgres database for the archive, verified reminders, and passage search. Start with PostgreSQL full-text search, then add local embeddings and measure whether hybrid retrieval improves answers. Chat uses the archived passages as evidence and queries validated reminder dates directly.
 
@@ -73,7 +74,7 @@ Example passage from a synthetic email titled **Year 4 museum visit**:
 
 > Year 4 will visit the museum on 21 May 2027. Please bring a packed lunch.
 
-Once cleared for publication, the text is indexed even if structured reminder extraction is unavailable. Postgres generates the keyword representation. An optional local model creates a semantic vector from the approved title and passage. A successful structured extraction separately records the verified event date and audience. The lunch instruction remains available to answer a question through its quoted passage.
+Postgres generates the full-text representation when the private archive stores the passage. The separate local worker creates a semantic vector from the passage text. A successful structured extraction separately records the verified event date and audience. The lunch instruction can serve as quoted evidence when the request and source are within chat scope.
 
 ## Retrieval and chat behavior
 
@@ -88,15 +89,15 @@ The first release answers questions about dates, deadlines, event logistics, and
 | Stage | Control |
 | --- | --- |
 | Gmail and Sway intake | Use read-only Gmail access with the configured sender filter and exact From check. Limit linked content to the supported Sway workflow. Separate original MIME and full snapshots from the chat database role. Treat both messages and linked text as untrusted data. |
-| Publication before indexing | Classify at the passage or reminder level. Publish only material that serves an allowed school use and has an eligible audience. Omit signatures, identifiers, private links, sensitive spans and unsafe metadata from the text used by both search representations. A mixed notice may contribute a safe excerpt and withhold the remainder. Route uncertain audience or sensitivity to review. Record a policy version and revoke old embeddings and excerpts from serving when eligibility changes. |
+| Parent-facing source eligibility | Keep the operator index private. For chat over real mail, derive passage or reminder eligibility from school use and audience. Omit signatures, identifiers, private links, sensitive spans and unsafe metadata from the parent-facing retrieval surface. A mixed notice may contribute a safe excerpt. Exclude uncertain audience or sensitivity from serving until resolved. Record a policy version and remove evidence from the serving surface when eligibility changes. |
 | Request before retrieval | Verify the parent session and derive household and roster from trusted configuration. Resolve follow-ups from a previously authorized event when possible. Use an allowlist of supported intents and target fields. A local classifier may suggest an intent, but application code decides whether that typed request can proceed. Reject unrelated or restricted requests before retrieval or answer generation. For a mixed request, split the supported part out when it can be answered independently. Ask for clarification when scope remains unclear. |
-| Retrieval and context | Require both household authorization and eligible passage audience and policy in calendar, keyword and vector queries. Reapply the checks during adjacent-passage expansion and citation lookup. Use a restricted database role with enforceable row policies or an equivalent constrained query interface. Send only the few approved excerpts or structured fields needed for the question. The model receives evidence as data and has no mailbox, network-fetch or write capabilities. |
-| Answer and source rendering | Start with backend templates for dates, deadlines and other structured fields, plus the selection of relevant approved excerpts for prose questions. Validate model-selected IDs and spans against the authorized result set and verify that the selected evidence supports the requested field. Construct quotes from safe source spans and serve only the approved excerpt on citation open. Check answer text, quote, title and link before returning them. If any part fails, return a safe supported subset or a generic response. |
+| Retrieval and context | Require both household authorization and eligible passage audience and policy in calendar, keyword and vector queries. Reapply the checks during adjacent-passage expansion and citation lookup. Use a restricted database role with enforceable row policies or an equivalent constrained query interface. Send only the few authorized excerpts or structured fields needed for the question. The model receives evidence as data and has no mailbox, network-fetch or write capabilities. |
+| Answer and source rendering | Start with backend templates for dates, deadlines and other structured fields, plus relevant authorized excerpts for prose questions. Validate model-selected IDs and spans against the authorized result set and verify that the selected evidence supports the requested field. Construct quotes from safe source spans and serve the excerpt on citation open. Check answer text, quote, title and link before returning them. If any part fails, return a safe supported subset or a generic response. |
 | Conversation and operations | Reauthorize each turn and each source open. Keep persistent transcripts and shared response caches off for the pilot. Limit request size, excerpt length and repeated bulk access. Record aggregate reason codes and timing without query text, personal data or raw model output. Exercise the same gates during fallback, recovery and policy changes. |
 
 For “What should I bring on the museum trip, and who else is going?”, give the packing instruction with its citation and omit pupil identities. For “Explain photosynthesis for homework”, give a short scope response before searching. “When is the school's science homework due?” is eligible if the deadline is supported by the archive. Keep unsupported questions, denied disclosures and missing evidence distinct in the application so each produces the right parent-facing response.
 
-The pilot can render verified fields and approved excerpts without free-form generation. Add paraphrased synthesis only after it passes the same disclosure checks. Citation validity alone does not show that the cited text supports the answer or that every detail is needed. [OWASP prompt injection](https://genai.owasp.org/llmrisk/llm01-prompt-injection/) · [OWASP sensitive information disclosure](https://genai.owasp.org/llmrisk/llm022025-sensitive-information-disclosure/) · [Supabase retrieval permissions](https://supabase.com/docs/guides/ai/rag-with-permissions)
+The pilot can render verified fields and authorized excerpts without free-form generation. Add paraphrased synthesis only after it passes the same disclosure checks. Verify that each citation supports the answer and that each returned detail serves the question. [OWASP prompt injection](https://genai.owasp.org/llmrisk/llm01-prompt-injection/) · [OWASP sensitive information disclosure](https://genai.owasp.org/llmrisk/llm022025-sensitive-information-disclosure/) · [Supabase retrieval permissions](https://supabase.com/docs/guides/ai/rag-with-permissions)
 
 ## Data access and operations
 

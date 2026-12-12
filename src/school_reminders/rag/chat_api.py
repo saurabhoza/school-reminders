@@ -13,6 +13,7 @@ from fastapi.responses import JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from school_reminders.rag.chat import (
     ChatBackend,
@@ -30,19 +31,35 @@ class ChatError(BaseModel):
     detail: str
 
 
-def create_local_bearer_app(*, token_setting: str, parent: ParentScope, backend: ChatBackend) -> FastAPI:
-    """Wire a single local test identity to a token kept in the process environment."""
-    token = os.environ.get(token_setting, "")
-    if len(token) < 32 or not token.isascii() or any(character.isspace() for character in token):
-        raise ValueError(f"Set {token_setting} to an ASCII token of at least 32 characters without whitespace.")
-    expected = token.encode("ascii")
+def create_local_chat_app(
+    *,
+    token_setting: str | None,
+    parent: ParentScope,
+    backend: ChatBackend,
+    loopback_only: bool = False,
+) -> FastAPI:
+    """Serve the local UI with optional token-free loopback access."""
+    expected = None
+    if token_setting is not None:
+        token = os.environ.get(token_setting, "")
+        if len(token) < 32 or not token.isascii() or any(character.isspace() for character in token):
+            raise ValueError(f"Set {token_setting} to an ASCII token of at least 32 characters without whitespace.")
+        expected = token.encode("ascii")
 
     def authenticate(candidate: str) -> ParentScope | None:
-        if compare_digest(candidate.encode("utf-8"), expected):
+        if expected is not None and compare_digest(candidate.encode("utf-8"), expected):
             return parent
         return None
 
-    app = create_app(authenticate=authenticate, backend=backend)
+    app = create_app(
+        authenticate=authenticate, backend=backend, loopback_only=loopback_only,
+        development_parent=parent if token_setting is None else None,
+    )
+
+    @app.get("/api/v1/chat/access", include_in_schema=False)
+    def read_access_mode() -> dict[str, bool]:
+        return {"token_required": token_setting is not None}
+
     app.mount("/chat", StaticFiles(directory=Path(__file__).with_name("web"), html=True), name="chat-ui")
     return app
 
@@ -51,21 +68,39 @@ def create_app(
     *,
     authenticate: Callable[[str], ParentScope | None],
     backend: ChatBackend,
+    loopback_only: bool = False,
+    development_parent: ParentScope | None = None,
 ) -> FastAPI:
     """Create an API with a trusted credential verifier and scoped chat backend."""
     app = FastAPI(title="School Reminders Chat API", version="1.0.0")
     bearer = HTTPBearer(auto_error=False)
+    restrict_to_loopback = loopback_only or development_parent is not None
+    if restrict_to_loopback:
+        app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost", "[::1]"])
 
     def require_parent(
         credentials: Annotated[HTTPAuthorizationCredentials | None, Security(bearer)],
     ) -> ParentScope:
+        if development_parent is not None:
+            return development_parent
         parent = authenticate(credentials.credentials) if credentials else None
         if parent is None:
             raise HTTPException(401, "Authentication required.", headers={"WWW-Authenticate": "Bearer"})
         return parent
 
     @app.middleware("http")
-    async def prevent_caching(request: Request, call_next: Callable[[Request], Awaitable[Response]]) -> Response:
+    async def enforce_request_boundary(
+        request: Request, call_next: Callable[[Request], Awaitable[Response]],
+    ) -> Response:
+        if restrict_to_loopback:
+            origin = request.headers.get("origin")
+            same_origin = f"{request.url.scheme}://{request.url.netloc}"
+            if (
+                request.client is None or request.client.host not in {"127.0.0.1", "::1"}
+                or (origin is not None and origin != same_origin)
+                or request.headers.get("sec-fetch-site") in {"same-site", "cross-site"}
+            ):
+                return JSONResponse(status_code=403, content={"detail": "This preview is available locally only."})
         response = await call_next(request)
         response.headers["Cache-Control"] = "no-store"
         return response

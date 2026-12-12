@@ -1,6 +1,5 @@
 import unittest
 from contextlib import redirect_stdout
-from datetime import datetime, timezone
 from io import StringIO
 from unittest.mock import MagicMock, patch
 
@@ -85,7 +84,7 @@ class MailArchiveTests(unittest.TestCase):
 
 
 class EmbeddingJobTests(unittest.TestCase):
-    def test_no_approved_passages_skips_model_loading(self):
+    def test_no_pending_passages_skips_model_loading(self):
         with (
             patch.object(embeddings, "connect_database"),
             patch.object(embeddings, "pending_embeddings", return_value=[]),
@@ -95,8 +94,8 @@ class EmbeddingJobTests(unittest.TestCase):
             self.assertEqual(embeddings.main([]), 0)
         embed.assert_not_called()
 
-    def test_model_failure_leaves_approved_passage_pending(self):
-        passage = PendingEmbedding(1, "Bring a bottle.", datetime.now(timezone.utc))
+    def test_model_failure_leaves_passage_pending(self):
+        passage = PendingEmbedding(1, "Bring a bottle.")
         with (
             patch.object(embeddings, "connect_database"),
             patch.object(embeddings, "pending_embeddings", return_value=[passage]),
@@ -109,8 +108,8 @@ class EmbeddingJobTests(unittest.TestCase):
         self.assertIn("Could not embed the batch.", log.getvalue())
         self.assertNotIn("private content", log.getvalue())
 
-    def test_approved_batch_is_written_with_the_pinned_model(self):
-        passage = PendingEmbedding(1, "Bring a bottle.", datetime.now(timezone.utc))
+    def test_pending_batch_is_written_with_the_pinned_model(self):
+        passage = PendingEmbedding(1, "Bring a bottle.")
         vectors = [[1.0] + [0.0] * 383]
         with (
             patch.object(embeddings, "connect_database") as connect,
@@ -126,13 +125,12 @@ class EmbeddingJobTests(unittest.TestCase):
         )
         self.assertIn("Stored 1 embedding(s).", log.getvalue())
 
-    def test_embedding_write_requires_same_approval(self):
+    def test_embedding_write_requires_unchanged_text(self):
         connection = MagicMock()
         connection.execute.return_value.rowcount = 0
-        approved_at = datetime.now(timezone.utc)
-        passage = PendingEmbedding(7, "Bring a bottle.", approved_at)
+        passage = PendingEmbedding(7, "Bring a bottle.")
         vector = [1.0] + [0.0] * 383
         self.assertEqual(save_embeddings(connection, [passage], [vector], embeddings.MODEL_ID), 0)
         sql, parameters = connection.execute.call_args.args
-        self.assertIn("approved_at = %s AND embedding IS NULL", sql)
-        self.assertEqual(parameters, (str(vector), embeddings.MODEL_ID, 7, approved_at))
+        self.assertIn("body = %s AND embedding IS NULL", sql)
+        self.assertEqual(parameters, (str(vector), embeddings.MODEL_ID, 7, passage.body))

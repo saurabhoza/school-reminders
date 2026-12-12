@@ -17,9 +17,9 @@
   </header>
   <main>
     <h1>Ask about school mail</h1>
-    <p class="intro">Find the date or packing instructions for the Year 4 museum trip.</p>
+    <p class="intro">Search school emails for dates, events, and instructions.</p>
 
-    <form id="access" class="panel access">
+    <form id="access" class="panel access" hidden>
       <h2>Open local preview</h2>
       <label for="token">Local access token</label>
       <div class="input-row">
@@ -30,10 +30,6 @@
 
     <section id="chat" class="panel" aria-label="School mail chat" hidden>
       <div id="transcript" role="log" aria-label="Conversation" aria-live="polite"></div>
-      <div id="examples" class="examples" aria-label="Example questions">
-        <button type="button" class="example">When is the museum trip?</button>
-        <button type="button" class="example">Do I need to send food for the museum trip?</button>
-      </div>
       <form id="composer" class="composer">
         <label for="question">Your question</label>
         <div class="input-row">
@@ -50,7 +46,12 @@
       <button id="close-citation" type="button" class="quiet">Close</button>
     </div>
     <p id="citation-status" role="status"></p>
+    <p id="citation-date" class="source-meta" hidden></p>
     <blockquote id="citation-quote" hidden></blockquote>
+    <section id="citation-email" hidden>
+      <h3>Email body</h3>
+      <p id="citation-body"></p>
+    </section>
   </dialog>
 </body>
 </html>

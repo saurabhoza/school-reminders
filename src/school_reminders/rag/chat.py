@@ -26,8 +26,18 @@ class ChatRequest(BaseModel):
     context_citation_id: UUID | None = None
 
 
+class CitedEmail(BaseModel):
+    """Archived email details available for an authorized citation."""
+
+    model_config = ConfigDict(frozen=True)
+
+    subject: str
+    received_date: date | None
+    body: str | None
+
+
 class Citation(BaseModel):
-    """An approved display title and exact quote with an opaque reference."""
+    """A display title and exact quote with an opaque reference."""
 
     model_config = ConfigDict(frozen=True)
 
@@ -36,6 +46,7 @@ class Citation(BaseModel):
     quote: Annotated[str, Field(min_length=1, max_length=240)]
     source_kind: Literal["email", "newsletter"]
     received_date: date | None = None
+    email: CitedEmail | None = None
 
 
 class ChatResponse(BaseModel):

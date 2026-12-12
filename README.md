@@ -304,28 +304,22 @@ line, sentence or word boundaries under a 240-character cap. Each passage keeps
 its exact offsets in the readable snapshot. Linked Sway content remains in the
 existing classification and export flow.
 
-1. Apply [migration 004](supabase/migrations/004_mail_archive.sql) and then
-   [migration 005](supabase/migrations/005_move_mail_archive_to_public.sql)
-   after migrations 001–003. If 004 is already applied, apply only 005. It moves
-   the existing archive tables to `public` with their data, indexes, and constraints.
-   The pgvector extension stays in `extensions`.
+1. Apply pending migrations through
+   [migration 006](supabase/migrations/006_remove_mail_approval_gate.sql)
+   in order. [Migration 005](supabase/migrations/005_move_mail_archive_to_public.sql)
+   moves the archive tables to `public`. Migration 006 enables indexing on all
+   archived passages. The pgvector extension stays in `extensions`.
 2. Confirm the archive destination and retention policy before storing real
    mail. Set the GitHub repository variable `RAG_INGESTION_ENABLED=true` to
    enable the archive in the daily workflow. The same Gmail read feeds the
    archive and the digest.
-3. Review passages privately before approval. Approve only whole passages
-   whose text is appropriate for the intended school audience and does not
-   contain restricted details. An administrator can set `approved_at` to
-   `clock_timestamp()` for a specifically reviewed row in
-   `public.mail_passages`. To revoke approval, clear `approved_at`,
-   `embedding` and `embedding_model` in one update. New passages have no
-   full-text index entry or vector until approved. Automated publication
-   decisions and parent-facing retrieval are future steps.
+3. Postgres generates full-text entries as passages are saved. Each new passage
+   is automatically eligible for the private embedding job.
 4. Set `RAG_EMBEDDINGS_ENABLED=true` to run the separate embedding job under the
    same daily schedule. It downloads pinned public MiniLM weights and runs
-   inference on the runner CPU. Only approved passages are embedded. The
-   job works through up to 256 pending passages per run, with no Gmail or
-   SMTP credentials. A failed run leaves the passages pending for retry.
+   inference on the runner CPU. The job works through up to 256 pending
+   passages per run, with no Gmail or SMTP credentials. A failed run leaves
+   the passages pending for retry.
 
 To archive a missed date from PowerShell using the configured Supabase and
 read-only Gmail credentials, disable digest delivery for that invocation:
@@ -335,7 +329,7 @@ $env:EMAIL_ENABLED = "false"
 python -m school_reminders --sender school@example.com --received-day 2026-12-01 --archive-mail --safe-diagnostics
 ```
 
-To embed approved passages on a local machine, install the optional dependencies
+To embed pending passages on a local machine, install the optional dependencies
 and run the worker:
 
 ```powershell
@@ -343,7 +337,7 @@ python -m pip install -e ".[embeddings]"
 python -m school_reminders.rag.embeddings
 ```
 
-### Search approved passages locally
+### Search archived passages locally
 
 With the embedding dependencies installed and `SUPABASE_DB_URL` configured,
 run the operator search from the project folder:
@@ -353,24 +347,24 @@ python -m school_reminders.rag.search "Do I need to send food for the museum tri
 ```
 
 MiniLM embeds the question on your machine using the same pinned model as the
-indexing job. Postgres compares that vector with approved passages that use the
+indexing job. Postgres compares that vector with passages that use the
 same model revision. Results show the original passage text, cosine similarity,
 Gmail ID, and character range in the readable snapshot. Use `--gmail-message-id`
 to search just one archived message. This command runs without Groq or Gmail.
-It returns ranked excerpts for local inspection. The parent chat API has its
-own authorization boundary and still uses synthetic data in the demo.
+It returns ranked excerpts for local inspection. The local chat preview uses a
+separate bearer token and a configured source scope.
 
 The [architecture review](src/school_reminders/rag/architecture-review.md) and
 [execution plan](src/school_reminders/rag/execution-plan.md) cover incremental
-sync, publication review and the private chat rollout.
+sync, disclosure rules and the private chat rollout.
 
 ## Develop a UI for school chat
 
 The versioned FastAPI service provides two JSON endpoints for the chat UI. The
 local demo uses scripted questions and a synthetic Year 4 notice. It runs without
-Gmail, Supabase or a model. Connecting real school records requires a parent
-identity verifier and the authorized publication and retrieval layer described in
-the execution plan.
+Gmail, Supabase or a model. Parent-facing deployment requires the identity and
+retrieval policies described in the execution plan. The private local preview
+can search an explicitly configured school sender's archive.
 
 Run these commands in PowerShell to start the demo.
 
@@ -387,34 +381,36 @@ For a browser UI under development, proxy `/api` through the UI's dev server.
 | Endpoint | Request and response |
 | --- | --- |
 | `POST /api/v1/chat/query` | Send `{"message":"When is the museum trip?"}` as JSON. The response contains `status`, `answer` and `citations`. The optional `context_citation_id` field supplies a citation from the previous answer. |
-| `GET /api/v1/chat/citations/{citation_id}` | Returns the authorized citation with its `id`, `title`, exact `quote`, `source_kind` and optional `received_date`. Cite the returned ID when opening an excerpt. |
+| `GET /api/v1/chat/citations/{citation_id}` | Returns the authorized citation with its `id`, `title`, exact `quote`, `source_kind`, optional `received_date`, and archived `email` details when available. The same citation appears in the query response. |
 
-Use “What should I bring?” with the trip's `context_citation_id` to exercise a
+In the scripted demo, use “What should I bring?” with the trip's `context_citation_id` to exercise a
 follow-up. The same question without context returns `clarification_required`.
 “When is sports day?” returns `no_evidence` and “Explain photosynthesis” returns
 `out_of_scope`. All four chat outcomes, including `answered`, use HTTP 200.
 Errors use a `detail` string with HTTP 401 for authentication, 404 for an
 unavailable citation, 422 for an invalid request or 503 for a backend outage.
 The API accepts one message per turn and stores no chat history.
+Email citations include the subject, Gmail receipt date in Europe/London,
+and the readable email body. Opening a citation in the Supabase preview
+rechecks that its passage still exists within the configured sources.
 
 Install the `chat` extra before running the offline API tests with
 `python -m unittest discover -s tests/unit -p test_chat_api.py -v`.
 
 ### Test chat against the Supabase sample
 
-The Supabase-backed local preview uses the same endpoints. It combines
-PostgreSQL keyword rankings and MiniLM vector rankings for the configured
-synthetic emails. It accepts date and packing questions about the Year 4
-museum trip, including Oak or Maple class. An explicitly named class must
-appear in the passage. The API returns an approved excerpt verbatim with a citation.
-Unrelated questions stop before embedding or database access. Opening a
-citation checks current passage approval. The preview uses a local test token
-and runs without Groq. Keep it bound to the local machine.
+The Supabase-backed local preview accepts free-form questions and topic searches.
+It combines PostgreSQL full-text ranking over email subjects and passages with
+local MiniLM vector ranking. It returns a verbatim cited excerpt when a result
+passes the relevance check. Questions without a strong match return
+`no_evidence`. Explicit requests for restricted details and obvious writing
+requests stop before search. The preview runs without Groq.
 
 With `SUPABASE_DB_URL` configured, start the preview in PowerShell:
 
 ```powershell
 python -m pip install -e ".[chat,embeddings]"
+$env:SCHOOL_CHAT_ARCHIVE_SENDER = ""
 $env:SCHOOL_CHAT_SAMPLE_GMAIL_ID = "synthetic-rag-local-0a282609b234"
 $env:SCHOOL_CHAT_LOCAL_TOKEN = python -c "import secrets; print(secrets.token_urlsafe(32))"
 Write-Host $env:SCHOOL_CHAT_LOCAL_TOKEN
@@ -422,8 +418,9 @@ python -m uvicorn school_reminders.rag.chat_local:create_local_app --factory --h
 ```
 
 Open [the chat page](http://127.0.0.1:8000/chat/) and enter the value of
-`SCHOOL_CHAT_LOCAL_TOKEN` from the server terminal. Ask “Do I need to send food
-for the museum trip?” and open **Year 4 museum trip** to view the cited passage.
+`SCHOOL_CHAT_LOCAL_TOKEN` from the server terminal. Try “trip” or “Tell me about
+the trip” and open the email subject beneath the answer to see
+the source email.
 The browser keeps the token and chat turns in memory until you disconnect or
 reload the page. To run the read-only integration check from a terminal with
 the sample ID set:
@@ -444,6 +441,27 @@ python -m unittest discover -s tests/integration -p test_hybrid_search_live.py -
 
 The comparison uses the same local MiniLM embeddings for both methods, checks
 the citations over the chat API, and rolls back its fixture rows.
+
+### Search the archived school emails locally
+
+Stop the preview and set `SCHOOL_CHAT_ARCHIVE_SENDER` to the same single From
+address used for Gmail ingestion. This switches the local preview to that
+sender's archived emails and excludes synthetic fixtures. Reuse the local
+access token and launch from the same PowerShell terminal.
+
+```powershell
+$env:SCHOOL_CHAT_ARCHIVE_SENDER = "school@example.com"  # Use your scan sender here
+python -m uvicorn school_reminders.rag.chat_local:create_local_app --factory --host 127.0.0.1 --port 8000 --no-proxy-headers --no-access-log
+```
+
+Use this loopback-only mode for the mailbox operator. The bearer token can
+open cited email bodies from the configured sender. The preview searches the
+existing Supabase archive without contacting Gmail.
+
+For token-free local development, set `$env:SCHOOL_CHAT_LOCAL_NO_AUTH = "1"`
+before running the preview command above. The chat opens directly on
+`http://127.0.0.1:8000/chat/`. Keep `--host 127.0.0.1` and
+`--no-proxy-headers` for this mode. Clear the setting to use bearer-token access.
 
 ## Weekly reminders by email
 

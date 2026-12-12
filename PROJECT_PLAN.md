@@ -76,14 +76,14 @@ Acceptance: retrieve matching emails with source evidence without modifying mail
   security and no client API grants on the archive.
 - [x] Add opt-in archiving of original MIME and readable email snapshots,
   keyed by Gmail message ID. Archive and stage derived passages before classification.
-- [x] Add private passage storage, full-text indexing after explicit approval,
+- [x] Add private passage storage, automatic full-text indexing,
   and a retryable MiniLM embedding job in the daily workflow.
-- [x] Add a local command to embed questions with MiniLM and rank approved
+- [x] Add a local command to embed questions with MiniLM and rank archived
   Supabase passages by cosine similarity.
 - [ ] Apply and verify the archive migration on a disposable Postgres database
   and pilot the opt-in workflow in the configured environment.
 - [ ] Persist Sway snapshots and link structured notice evidence to archived sources.
-- [ ] Automate passage eligibility and add authorized parent-facing search.
+- [ ] Enforce audience and disclosure rules for authorized parent-facing search.
 - [ ] Handle duplicate announcements, corrections, rescheduling, and cancellation.
 - [ ] Agree retention and backups.
 
@@ -125,12 +125,15 @@ allowance and spending controls before enabling the workflow.
   an OpenAPI contract for the future UI.
 - [x] Exercise bearer authentication, follow-up context, citation authorization,
   and answer states offline using a local synthetic demo.
-- [x] Connect the local preview to hybrid search over approved synthetic
-  Supabase samples. Return exact passages and citations, and block unrelated
-  questions before embedding or search. Compare top results with vector-only search.
-- [x] Add a local browser chat for the synthetic preview with clickable citations.
+- [x] Connect the local preview to free-form hybrid search over scoped Supabase
+  mail. Return exact passages and citations above the relevance threshold.
+  Compare top results with vector-only search.
+- [x] Add a local browser chat with clickable citations for synthetic samples
+  or an explicitly configured school sender's archive.
+- [x] Add token-free development access restricted to loopback and same-origin requests.
+- [x] Include the email subject, received date and readable body in local preview citations.
 - [ ] Connect parent sign-in and authorized calendar and passage retrieval before
-  enabling chat with real school data.
+  enabling parent-facing chat.
 - [ ] Build the parent chat UI.
 
 Archive work continues with migration verification and an ingestion pilot.

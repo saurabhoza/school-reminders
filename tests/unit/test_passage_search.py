@@ -4,11 +4,25 @@ from io import StringIO
 from unittest.mock import MagicMock, patch
 
 from school_reminders.rag import search
-from school_reminders.rag.repository import PassageMatch, search_passages
+from school_reminders.rag.repository import PassageExcerpt, PassageMatch, archived_email_details, search_passages
 
 
 class PassageSearchTests(unittest.TestCase):
-    def test_repository_filters_and_ranks_approved_same_model_passages(self):
+    def test_full_email_body_is_loaded_for_the_exact_cited_passage_and_source(self):
+        connection = MagicMock()
+        quote = "Bring a packed lunch."
+        body = f"{quote}\n\nMeet at the school gate.\n"
+        excerpt = PassageExcerpt(3, "synthetic", 0, len(quote), quote)
+        connection.execute.return_value.fetchone.side_effect = [("Trip", "1000", body), None]
+
+        details = archived_email_details(connection, excerpt)
+        statement, parameters = connection.execute.call_args.args
+        self.assertIn("WHERE s.gmail_message_id = %s AND p.id = %s", statement)
+        self.assertEqual(parameters, ("synthetic", 3))
+        self.assertEqual((details.subject, details.received_ms, details.body), ("Trip", "1000", body))
+        self.assertIsNone(archived_email_details(connection, excerpt))
+
+    def test_repository_filters_and_ranks_passages_using_the_same_model(self):
         connection = MagicMock()
         connection.execute.return_value.fetchall.return_value = [
             (3, "synthetic", 0, 21, "Bring a packed lunch.", 0.25),
@@ -17,7 +31,6 @@ class PassageSearchTests(unittest.TestCase):
         matches = search_passages(connection, [1.0], "pinned-model", limit=2, gmail_message_id="synthetic")
 
         statement, parameters = connection.execute.call_args.args
-        self.assertIn("approved_at IS NOT NULL", statement)
         self.assertIn("embedding IS NOT NULL", statement)
         self.assertIn("embedding_model = %s", statement)
         self.assertIn("gmail_message_id = %s", statement)
@@ -55,4 +68,4 @@ class PassageSearchTests(unittest.TestCase):
         ):
             self.assertEqual(search.main(["When is the trip?"]), 0)
 
-        self.assertIn("No approved passages with compatible embeddings found.", output.getvalue())
+        self.assertIn("No passages with compatible embeddings found.", output.getvalue())

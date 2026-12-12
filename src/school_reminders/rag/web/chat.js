@@ -6,12 +6,14 @@ const composer = document.querySelector("#composer");
 const question = document.querySelector("#question");
 const send = document.querySelector("#send");
 const transcript = document.querySelector("#transcript");
-const examples = document.querySelector("#examples");
 const status = document.querySelector("#chat-status");
 const dialog = document.querySelector("#citation");
 const citationTitle = document.querySelector("#citation-title");
 const citationStatus = document.querySelector("#citation-status");
 const citationQuote = document.querySelector("#citation-quote");
+const citationDate = document.querySelector("#citation-date");
+const citationEmail = document.querySelector("#citation-email");
+const citationBody = document.querySelector("#citation-body");
 
 let session = null;
 let citationRequest = null;
@@ -19,16 +21,19 @@ let citationRequest = null;
 document.querySelector("#close-citation").addEventListener("click", () => dialog.close());
 dialog.addEventListener("close", () => { citationRequest = null; });
 
-access.addEventListener("submit", (event) => {
-  event.preventDefault();
-  const token = tokenInput.value.trim();
-  if (!token) return;
+function startSession(token) {
   session = { token, context: null, controller: new AbortController() };
   tokenInput.value = "";
   access.hidden = true;
   chat.hidden = false;
-  disconnect.hidden = false;
+  disconnect.hidden = !token;
   question.focus();
+}
+
+access.addEventListener("submit", (event) => {
+  event.preventDefault();
+  const token = tokenInput.value.trim();
+  if (token) startSession(token);
 });
 
 disconnect.addEventListener("click", () => {
@@ -36,28 +41,23 @@ disconnect.addEventListener("click", () => {
   session = null;
   dialog.close();
   citationQuote.textContent = "";
+  citationDate.textContent = "";
+  citationBody.textContent = "";
   citationStatus.textContent = "";
   citationTitle.textContent = "Source passage";
   transcript.replaceChildren();
   question.value = "";
   send.disabled = false;
   status.textContent = "";
-  examples.hidden = false;
   chat.hidden = true;
   disconnect.hidden = true;
   access.hidden = false;
   tokenInput.focus();
 });
 
-for (const example of examples.querySelectorAll("button")) {
-  example.addEventListener("click", () => {
-    question.value = example.textContent;
-    question.focus();
-  });
-}
-
 async function request(active, path, body) {
-  const headers = { Authorization: `Bearer ${active.token}` };
+  const headers = {};
+  if (active.token) headers.Authorization = `Bearer ${active.token}`;
   const options = { headers, signal: active.controller.signal };
   if (body) {
     headers["Content-Type"] = "application/json";
@@ -88,9 +88,15 @@ function appendMessage(speaker, message, kind, citations = []) {
     const button = document.createElement("button");
     button.type = "button";
     button.className = "source-link";
-    button.textContent = citation.title;
+    button.textContent = citation.email?.subject || citation.title;
     button.addEventListener("click", () => openCitation(citation.id));
     article.append(button);
+    if (citation.received_date) {
+      const received = document.createElement("p");
+      received.className = "source-meta";
+      received.textContent = `Received ${citation.received_date}`;
+      article.append(received);
+    }
   }
   transcript.append(article);
   transcript.scrollTop = transcript.scrollHeight;
@@ -104,13 +110,23 @@ async function openCitation(id) {
   citationTitle.textContent = "Source passage";
   citationStatus.textContent = "Loading source…";
   citationQuote.hidden = true;
+  citationDate.hidden = true;
+  citationEmail.hidden = true;
   dialog.showModal();
   try {
     const citation = await request(active, `/api/v1/chat/citations/${encodeURIComponent(id)}`);
     if (active !== session || citationRequest !== loading) return;
-    citationTitle.textContent = citation.title;
+    citationTitle.textContent = citation.email?.subject || citation.title;
+    if (citation.received_date) {
+      citationDate.textContent = `Received ${citation.received_date}`;
+      citationDate.hidden = false;
+    }
     citationQuote.textContent = citation.quote;
-    citationQuote.hidden = false;
+    if (citation.email?.body != null) {
+      citationBody.textContent = citation.email.body;
+      citationEmail.hidden = false;
+    }
+    citationQuote.hidden = citation.email?.body?.trim() === citation.quote.trim();
     citationStatus.textContent = "";
   } catch (error) {
     if (active === session && citationRequest === loading) {
@@ -127,7 +143,6 @@ composer.addEventListener("submit", async (event) => {
 
   send.disabled = true;
   question.value = "";
-  examples.hidden = true;
   appendMessage("You", message, "you");
   status.textContent = "Checking school mail…";
   try {
@@ -150,3 +165,18 @@ composer.addEventListener("submit", async (event) => {
     }
   }
 });
+
+async function loadAccessMode() {
+  try {
+    const response = await fetch("/api/v1/chat/access");
+    if (response.ok && (await response.json()).token_required === false) {
+      startSession(null);
+      return;
+    }
+  } catch {
+    // Fall back to the token form if the server's access mode is unavailable.
+  }
+  access.hidden = false;
+}
+
+loadAccessMode();

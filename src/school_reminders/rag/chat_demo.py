@@ -5,16 +5,18 @@ from uuid import UUID
 
 from fastapi import FastAPI
 
-from school_reminders.rag.chat import ChatRequest, ChatResponse, Citation, ParentScope
-from school_reminders.rag.chat_api import create_local_bearer_app
+from school_reminders.rag.chat import ChatRequest, ChatResponse, Citation, CitedEmail, ParentScope
+from school_reminders.rag.chat_api import create_local_chat_app
 
 DEMO_PARENT = ParentScope(household_id="demo", year="Year 4")
+TRIP_BODY = "Year 4 will visit the museum on 22 January 2027. Please bring a packed lunch."
 TRIP = Citation(
     id=UUID("6aa30913-d4c0-4360-aeb2-556a61b599c1"),
     title="Year 4 museum trip",
-    quote="Year 4 will visit the museum on 22 January 2027. Please bring a packed lunch.",
+    quote=TRIP_BODY,
     source_kind="email",
     received_date=date(2026, 12, 10),
+    email=CitedEmail(subject="Year 4 museum trip", received_date=date(2026, 12, 10), body=TRIP_BODY),
 )
 
 
@@ -47,6 +49,6 @@ class DemoChatBackend:
 
 def create_demo_app() -> FastAPI:
     """Start the synthetic service with a local development bearer token."""
-    return create_local_bearer_app(
+    return create_local_chat_app(
         token_setting="SCHOOL_CHAT_DEMO_TOKEN", parent=DEMO_PARENT, backend=DemoChatBackend(),
     )

@@ -1,4 +1,4 @@
-"""Embed approved mail passages on the machine running this command."""
+"""Embed archived mail passages on the machine running this command."""
 
 import argparse
 from collections.abc import Sequence
@@ -13,7 +13,7 @@ MODEL_ID = f"{MODEL_NAME}@{MODEL_REVISION}"
 VECTOR_DIMENSIONS = 384
 
 
-def embed_passages(bodies: list[str]) -> list[list[float]]:
+def embed_passages(bodies: list[str], *, truncate: bool = False) -> list[list[float]]:
     """Use the same pinned local CPU model for mail passages and search queries."""
     from huggingface_hub import snapshot_download
     from sentence_transformers import SentenceTransformer
@@ -30,9 +30,10 @@ def embed_passages(bodies: list[str]) -> list[list[float]]:
         model_directory, device="cpu", local_files_only=True, trust_remote_code=False,
         model_kwargs={"use_safetensors": True},
     )
-    tokens = model.tokenizer(bodies, truncation=False)["input_ids"]
-    if any(len(sequence) > model.max_seq_length for sequence in tokens):
-        raise ValueError("The text exceeds the embedding token limit.")
+    if not truncate:
+        tokens = model.tokenizer(bodies, truncation=False)["input_ids"]
+        if any(len(sequence) > model.max_seq_length for sequence in tokens):
+            raise ValueError("The text exceeds the embedding token limit.")
     vectors = model.encode(bodies, normalize_embeddings=True, show_progress_bar=False).tolist()
     if len(vectors) != len(bodies) or any(
         len(vector) != VECTOR_DIMENSIONS or not all(map(isfinite, vector)) or not any(vector)
@@ -44,7 +45,7 @@ def embed_passages(bodies: list[str]) -> list[list[float]]:
 
 def main(argv: Sequence[str] | None = None) -> int:
     """Process a bounded batch. Failures leave pending passages available for retry."""
-    parser = argparse.ArgumentParser(description="Embed approved school mail passages locally.")
+    parser = argparse.ArgumentParser(description="Embed archived school mail passages locally.")
     parser.add_argument("--limit", type=int, default=256, help="Maximum passages to process")
     args = parser.parse_args(argv)
     if args.limit < 1:
@@ -56,9 +57,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             diagnostic = "Could not read pending passages. Check the mail archive migration."
             passages = pending_embeddings(connection, args.limit)
             if not passages:
-                print("[index] No approved passages awaiting embeddings.", flush=True)
+                print("[index] No passages awaiting embeddings.", flush=True)
                 return 0
-            print(f"[index] Embedding {len(passages)} approved passage(s).", flush=True)
+            print(f"[index] Embedding {len(passages)} passage(s).", flush=True)
             diagnostic = "Could not embed the batch. Check the pinned model and passage token limits."
             vectors = embed_passages([passage.body for passage in passages])
             diagnostic = "Could not store the embeddings. Check the database and pgvector installation."

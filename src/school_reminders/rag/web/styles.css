@@ -63,12 +63,12 @@ button {
 }
 button:hover { background: #104938; }
 button:disabled { cursor: wait; opacity: .65; }
-.quiet, .example, .source-link {
+.quiet, .source-link {
   background: transparent;
   border-color: var(--line);
   color: var(--accent);
 }
-.quiet:hover, .example:hover, .source-link:hover { background: var(--tint); }
+.quiet:hover, .source-link:hover { background: var(--tint); }
 #transcript { display: grid; gap: 15px; max-height: 52vh; overflow-y: auto; padding: 24px; }
 #transcript:empty { display: none; }
 .message {
@@ -83,8 +83,9 @@ button:disabled { cursor: wait; opacity: .65; }
 .message p { margin: 0; white-space: pre-wrap; }
 .message .speaker { margin-bottom: 4px; color: var(--muted); font-size: .78rem; font-weight: 650; }
 .source-link { margin-top: 9px; font-size: .85rem; text-decoration: underline; text-underline-offset: .2em; }
-.examples { display: flex; flex-wrap: wrap; gap: 8px; padding: 20px 24px; }
-.example { text-align: left; font-size: .85rem; }
+.message .source-meta, dialog .source-meta { margin: 6px 0 0; color: var(--muted); font-size: .82rem; }
+#citation-email h3 { margin: 16px 0 6px; font-size: .9rem; }
+#citation-body { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .composer { padding: 16px 24px; border-top: 1px solid var(--line); }
 #chat-status { margin: 8px 0 0; font-size: .85rem; color: var(--muted); }
 #chat-status:empty, #citation-status:empty { display: none; }
@@ -103,5 +104,5 @@ blockquote { margin: 18px 0 0; padding-left: 16px; border-left: 3px solid var(--
 @media (max-width: 540px) {
   main { padding: 32px 16px; }
   .topbar-content { padding-inline: 16px; }
-  .access, .examples, .composer, #transcript { padding: 16px; }
+  .access, .composer, #transcript { padding: 16px; }
 }
