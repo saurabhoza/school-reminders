@@ -21,6 +21,7 @@ from school_reminders.email.sway import read_newsletters
 from school_reminders.extraction import extract_notices
 from school_reminders.groq_model import GroqNoticeModel
 from school_reminders.persistence import save_email_and_reminders
+from school_reminders.rag.repository import archive_mail
 
 
 class _ScanProgress:
@@ -51,6 +52,7 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--output", type=Path, help="Optional private JSON export, e.g. data/emails.json")
     parser.add_argument("--classify", action="store_true", help="Extract notices from email and linked Sway text with Groq")
     parser.add_argument("--store", action="store_true", help="Persist source emails and reminders in Supabase")
+    parser.add_argument("--archive-mail", action="store_true", help="Archive matching mail and stage passages in Supabase")
     return parser
 
 
@@ -182,17 +184,22 @@ def main(argv: Sequence[str] | None = None) -> int:
             else:
                 messages = read_messages(service, sender, args.limit or 20)
             progress.report(f"Found {len(messages)} matching email(s).")
+            if messages and (args.archive_mail or args.store):
+                progress.start("Connecting to Supabase.", "Could not connect to Supabase. Check SUPABASE_DB_URL.")
+                database = resources.enter_context(connect_database())
+                if args.archive_mail:
+                    progress.start("Archiving mail and staging passages.",
+                                   "Could not archive mail. Check the Supabase mail archive migration.")
+                    archived = archive_mail(database, messages)
+                    progress.report(f"Archived {archived} new email(s).")
             if messages and args.classify:
                 progress.start("Initializing Groq.", "Could not initialize the Groq classifier. Check GROQ_API_KEY.")
                 model = resources.enter_context(GroqNoticeModel.open())
-                if args.store:
-                    progress.start("Connecting to Supabase.", "Could not connect to Supabase. Check SUPABASE_DB_URL.")
-                    database = resources.enter_context(connect_database())
             lines = []
             if args.output:
                 lines = _export_messages(
                     messages, args.output, model, progress=progress, show_details=not args.safe_diagnostics,
-                    detailed_logs=args.detailed_logs, database=database,
+                    detailed_logs=args.detailed_logs, database=database if args.store else None,
                 )
             if args.classify:
                 if not args.safe_diagnostics:

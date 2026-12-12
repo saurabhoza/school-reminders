@@ -2,13 +2,21 @@
 
 **Status** Proposed for one household and one Gmail mailbox.
 
+The first ingestion slice is implemented. The opt-in daily digest run archives
+the email body before extraction. A separate job in the same workflow embeds
+explicitly approved passages without reading Gmail again. The local operator
+command searches those passages by semantic similarity. The chat API has a
+scripted demo and a local preview that combines keyword and vector ranking
+across approved synthetic Supabase emails. The history cursor, Sway archiving, automated publication policy and chat
+over real school data remain future work.
+
 Archive every matching school email before running extraction. Use the existing Supabase Postgres database for the archive, verified reminders, and passage search. Start with PostgreSQL full-text search, then add local embeddings and measure whether hybrid retrieval improves answers. Chat uses the archived passages as evidence and queries validated reminder dates directly.
 
 ## Scope and current system
 
 The first release serves an authenticated parent asking about school notices, including undated instructions and announcements. It covers email bodies and linked Microsoft Sway text already within the reader's coverage. Attachment extraction, OCR, audio, video, onward links, and support for additional households are outside the first release. Original MIME still retains any attachment bytes already present in the message, subject to the archive retention policy.
 
-The Gmail adapter already retrieves raw MIME, filters the configured sender, and verifies the decoded From address. The current CLI writes source text and reminders only after classification succeeds. Raw MIME and Sway snapshots can be present in the private export, while the existing source writer stores the body text and metadata. The new archive moves ahead of classification and gives each citation a durable source. [Gmail adapter](../email/gmail.py) · [CLI](../cli.py) · [Persistence](../persistence.py)
+The Gmail adapter retrieves raw MIME, filters the configured sender, and verifies the decoded From address. With `--archive-mail`, the CLI commits raw MIME and email passages to the private archive before classification. The separate reminder writer persists classified notices. Sway snapshots remain available in the private export. [Gmail adapter](../email/gmail.py) · [CLI](../cli.py) · [Archive repository](repository.py)
 
 The daily and weekly digests are existing delivery paths. The archive and chat components do not call SMTP. If the daily scan adopts the archive service, its digest window and sending behavior must be verified separately from the worker's replay behavior.
 
@@ -92,7 +100,7 @@ The pilot can render verified fields and approved excerpts without free-form gen
 
 ## Data access and operations
 
-Keep Gmail OAuth read-only. Store credentials outside the repository. Use distinct database roles for sync, processing, chat, and administration, granting each access to the minimum required data. The chat role reads a restricted set of published sources and never receives raw MIME or Gmail credentials. Enforce parent authorization on both search and citation endpoints, and validate database grants and row policies where applicable. Keep private relations out of client-exposed schemas. [Supabase row-level security](https://supabase.com/docs/guides/database/postgres/row-level-security)
+Keep Gmail OAuth read-only. Store credentials outside the repository. Use distinct database roles for sync, processing, chat, and administration, granting each access to the minimum required data. The mail archive and reminder tables share the `public` schema. Both archive tables use row-level security and revoke client API role grants. Give future chat access through a restricted interface for published data. Enforce parent authorization on both search and citation endpoints. [Supabase row-level security](https://supabase.com/docs/guides/database/postgres/row-level-security) · [Archive schema migration](../../../supabase/migrations/005_move_mail_archive_to_public.sql)
 
 Keep source bodies, subjects, evidence, credentials, and model output out of worker, API and hosted workflow logs.
 
@@ -104,7 +112,7 @@ Track the last successful Gmail sync, age of the oldest pending job, retry count
 
 | Decision or risk | Resolution |
 | --- | --- |
-| Database migration compatibility | The checked-in initial schema omits the legacy `reminders.gmail_message_id` column referenced by migration 002 and the current writer. Test a fresh database and a representative legacy schema. Align the upgrade path and writer before applying new archive migrations. [Initial migration](../../../supabase/migrations/001_reminder_storage.sql) · [Upgrade migration](../../../supabase/migrations/002_upgrade_source_keys.sql) · [Current writer](../persistence.py) |
+| Database migration compatibility | The upgrade now checks whether the legacy `reminders.gmail_message_id` column exists before backfilling. The writer uses `source_key`. Exercise both a fresh database and a representative legacy schema before applying the archive migration to a live database. [Upgrade migration](../../../supabase/migrations/002_upgrade_source_keys.sql) · [Archive migration](../../../supabase/migrations/004_mail_archive.sql) |
 | One host and a 15-minute sync | Proposed first-release baseline. Target searchable email body within 30 minutes on a healthy system. Measure end-to-end freshness on the pilot and recover from an interrupted worker and an expired cursor. |
 | Retrieval quality | Benchmark keyword search against hybrid search on synthetic exact-match, paraphrase, Sway, mixed-year and no-answer questions. Require every displayed quote to resolve to an authorized snapshot. Keep exact date and audience cases correct before adding chat. |
 | Chat scope and disclosure | Test direct and indirect attempts to broaden scope, mixed requests, restricted content in metadata and quotes, alternate retrieval and citation paths, and cross-household access. Launch requires zero unauthorized disclosures on the test set and correct handling of allowed school questions. |

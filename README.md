@@ -274,8 +274,8 @@ message belongs to.
    `.github/scripts/configure-digest-settings.sh` and the shared SMTP default
    `smtp.gmail.com:465`. They pass `SUPABASE_DB_URL` directly to the shared
    database connector and check required settings before starting each job.
-   To include extracted notice titles and audiences, set `CLASSIFY_NOTICES` to
-   `true` and add a `GROQ_API_KEY` secret. This opts in to sending the subject,
+   The daily workflow uses `--classify` and requires a `GROQ_API_KEY` secret
+   when there is matching mail. This enables sending the subject,
    body and linked Sway newsletter text to Groq on each run.
 4. Enable Actions and merge the workflow and application changes into the
    default branch. For a first delivery, open **Actions → Daily school digest →
@@ -286,15 +286,164 @@ message belongs to.
 The runner discards the temporary OAuth token and any classified export.
 Watch the scan step in Actions for `[scan]` progress lines. They show Gmail
 setup and matching counts, per-email newsletter retrieval, notice extraction,
-storage, export and digest delivery as those stages run. The daily workflow
-enables `--detailed-logs`: it prints the email subject and date before processing,
-then associates each Groq call and its returned model text with that email.
-Anyone with access to the run logs can read those subjects and responses,
-including evidence quoted from school mail. Local scans omit this extra detail
-from progress lines unless the flag is supplied. The CLI writes
+storage, export and digest delivery as those stages run. Hosted scan logs omit
+email subjects, bodies, evidence quotes and model replies. The CLI writes
 progress to stderr locally and to stdout with `--safe-diagnostics`, so the
 workflow can suppress provider stderr. GitHub may delay scheduled runs under load.
 [GitHub schedule documentation](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule)
+
+## Archive and index school mail
+
+The daily scan can archive each matching email in the same run that extracts
+events. It saves raw Gmail MIME, identifying metadata and a readable body
+snapshot before opening the event classifier. The archive tables share the
+`public` schema with reminders and remain restricted to server-side database access.
+The snapshot and its passages commit together. Replaying a Gmail message ID
+leaves its archived snapshot and passages intact. Long bodies split at paragraph,
+line, sentence or word boundaries under a 240-character cap. Each passage keeps
+its exact offsets in the readable snapshot. Linked Sway content remains in the
+existing classification and export flow.
+
+1. Apply [migration 004](supabase/migrations/004_mail_archive.sql) and then
+   [migration 005](supabase/migrations/005_move_mail_archive_to_public.sql)
+   after migrations 001–003. If 004 is already applied, apply only 005. It moves
+   the existing archive tables to `public` with their data, indexes, and constraints.
+   The pgvector extension stays in `extensions`.
+2. Confirm the archive destination and retention policy before storing real
+   mail. Set the GitHub repository variable `RAG_INGESTION_ENABLED=true` to
+   enable the archive in the daily workflow. The same Gmail read feeds the
+   archive and the digest.
+3. Review passages privately before approval. Approve only whole passages
+   whose text is appropriate for the intended school audience and does not
+   contain restricted details. An administrator can set `approved_at` to
+   `clock_timestamp()` for a specifically reviewed row in
+   `public.mail_passages`. To revoke approval, clear `approved_at`,
+   `embedding` and `embedding_model` in one update. New passages have no
+   full-text index entry or vector until approved. Automated publication
+   decisions and parent-facing retrieval are future steps.
+4. Set `RAG_EMBEDDINGS_ENABLED=true` to run the separate embedding job under the
+   same daily schedule. It downloads pinned public MiniLM weights and runs
+   inference on the runner CPU. Only approved passages are embedded. The
+   job works through up to 256 pending passages per run, with no Gmail or
+   SMTP credentials. A failed run leaves the passages pending for retry.
+
+To archive a missed date from PowerShell using the configured Supabase and
+read-only Gmail credentials, disable digest delivery for that invocation:
+
+```powershell
+$env:EMAIL_ENABLED = "false"
+python -m school_reminders --sender school@example.com --received-day 2026-12-01 --archive-mail --safe-diagnostics
+```
+
+To embed approved passages on a local machine, install the optional dependencies
+and run the worker:
+
+```powershell
+python -m pip install -e ".[embeddings]"
+python -m school_reminders.rag.embeddings
+```
+
+### Search approved passages locally
+
+With the embedding dependencies installed and `SUPABASE_DB_URL` configured,
+run the operator search from the project folder:
+
+```powershell
+python -m school_reminders.rag.search "Do I need to send food for the museum trip?" --limit 3
+```
+
+MiniLM embeds the question on your machine using the same pinned model as the
+indexing job. Postgres compares that vector with approved passages that use the
+same model revision. Results show the original passage text, cosine similarity,
+Gmail ID, and character range in the readable snapshot. Use `--gmail-message-id`
+to search just one archived message. This command runs without Groq or Gmail.
+It returns ranked excerpts for local inspection. The parent chat API has its
+own authorization boundary and still uses synthetic data in the demo.
+
+The [architecture review](src/school_reminders/rag/architecture-review.md) and
+[execution plan](src/school_reminders/rag/execution-plan.md) cover incremental
+sync, publication review and the private chat rollout.
+
+## Develop a UI for school chat
+
+The versioned FastAPI service provides two JSON endpoints for the chat UI. The
+local demo uses scripted questions and a synthetic Year 4 notice. It runs without
+Gmail, Supabase or a model. Connecting real school records requires a parent
+identity verifier and the authorized publication and retrieval layer described in
+the execution plan.
+
+Run these commands in PowerShell to start the demo.
+
+```powershell
+python -m pip install -e ".[chat]"
+$env:SCHOOL_CHAT_DEMO_TOKEN = python -c "import secrets; print(secrets.token_urlsafe(32))"
+python -m uvicorn school_reminders.rag.chat_demo:create_demo_app --factory --host 127.0.0.1 --no-access-log
+```
+
+The local [OpenAPI schema](http://127.0.0.1:8000/openapi.json) describes request
+and response types. Send `Authorization: Bearer <demo token>` on each request.
+For a browser UI under development, proxy `/api` through the UI's dev server.
+
+| Endpoint | Request and response |
+| --- | --- |
+| `POST /api/v1/chat/query` | Send `{"message":"When is the museum trip?"}` as JSON. The response contains `status`, `answer` and `citations`. The optional `context_citation_id` field supplies a citation from the previous answer. |
+| `GET /api/v1/chat/citations/{citation_id}` | Returns the authorized citation with its `id`, `title`, exact `quote`, `source_kind` and optional `received_date`. Cite the returned ID when opening an excerpt. |
+
+Use “What should I bring?” with the trip's `context_citation_id` to exercise a
+follow-up. The same question without context returns `clarification_required`.
+“When is sports day?” returns `no_evidence` and “Explain photosynthesis” returns
+`out_of_scope`. All four chat outcomes, including `answered`, use HTTP 200.
+Errors use a `detail` string with HTTP 401 for authentication, 404 for an
+unavailable citation, 422 for an invalid request or 503 for a backend outage.
+The API accepts one message per turn and stores no chat history.
+
+Install the `chat` extra before running the offline API tests with
+`python -m unittest discover -s tests/unit -p test_chat_api.py -v`.
+
+### Test chat against the Supabase sample
+
+The Supabase-backed local preview uses the same endpoints. It combines
+PostgreSQL keyword rankings and MiniLM vector rankings for the configured
+synthetic emails. It accepts date and packing questions about the Year 4
+museum trip, including Oak or Maple class. An explicitly named class must
+appear in the passage. The API returns an approved excerpt verbatim with a citation.
+Unrelated questions stop before embedding or database access. Opening a
+citation checks current passage approval. The preview uses a local test token
+and runs without Groq. Keep it bound to the local machine.
+
+With `SUPABASE_DB_URL` configured, start the preview in PowerShell:
+
+```powershell
+python -m pip install -e ".[chat,embeddings]"
+$env:SCHOOL_CHAT_SAMPLE_GMAIL_ID = "synthetic-rag-local-0a282609b234"
+$env:SCHOOL_CHAT_LOCAL_TOKEN = python -c "import secrets; print(secrets.token_urlsafe(32))"
+Write-Host $env:SCHOOL_CHAT_LOCAL_TOKEN
+python -m uvicorn school_reminders.rag.chat_local:create_local_app --factory --host 127.0.0.1 --no-access-log
+```
+
+Open [the chat page](http://127.0.0.1:8000/chat/) and enter the value of
+`SCHOOL_CHAT_LOCAL_TOKEN` from the server terminal. Ask “Do I need to send food
+for the museum trip?” and open **Year 4 museum trip** to view the cited passage.
+The browser keeps the token and chat turns in memory until you disconnect or
+reload the page. To run the read-only integration check from a terminal with
+the sample ID set:
+
+```powershell
+$env:SCHOOL_CHAT_SUPABASE_LIVE_TEST = "1"
+python -m unittest discover -s tests/integration -p test_chat_supabase_live.py -v
+```
+
+Set `SCHOOL_CHAT_SAMPLE_GMAIL_IDS` to a comma-separated list of archived
+synthetic message IDs to grant the preview access to several samples. To
+compare vector-only and hybrid top results on three synthetic emails, use the
+same live-test setting and run:
+
+```powershell
+python -m unittest discover -s tests/integration -p test_hybrid_search_live.py -v
+```
+
+The comparison uses the same local MiniLM embeddings for both methods, checks
+the citations over the chat API, and rolls back its fixture rows.
 
 ## Weekly reminders by email
 

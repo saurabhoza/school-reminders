@@ -107,14 +107,13 @@ def _save_source_and_reminders(
                 subject = EXCLUDED.subject,
                 received_at = EXCLUDED.received_at,
                 rfc_message_id = EXCLUDED.rfc_message_id
-            RETURNING gmail_message_id
+            RETURNING source_key
             """,
             (source_key, source_type, stored_gmail_message_id, source_reference, source_text,
              thread_id, sender, subject, received_at, rfc_message_id),
         ).fetchone()
         if source_row is None:
             raise RuntimeError("Supabase did not return the saved source row.")
-        stored_gmail_message_id = source_row[0]
         for index, notice in enumerate(notices):
             audience = notice["audience"]
             years = list(audience["years"])
@@ -123,11 +122,10 @@ def _save_source_and_reminders(
             connection.execute(
                 """
                 INSERT INTO reminders
-                    (gmail_message_id, source_key, notice_index, title, event_date_text, years, classes,
+                    (source_key, notice_index, title, event_date_text, years, classes,
                      date_evidence, evidence, audience_evidence, review_required, status)
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s::jsonb, %s::jsonb, %s, 'pending')
+                VALUES (%s, %s, %s, %s, %s, %s, %s::jsonb, %s::jsonb, %s::jsonb, %s, 'pending')
                 ON CONFLICT (source_key, notice_index) DO UPDATE SET
-                    gmail_message_id = EXCLUDED.gmail_message_id,
                     title = EXCLUDED.title,
                     event_date_text = EXCLUDED.event_date_text,
                     years = EXCLUDED.years,
@@ -137,7 +135,7 @@ def _save_source_and_reminders(
                     audience_evidence = EXCLUDED.audience_evidence,
                     review_required = EXCLUDED.review_required
                 """,
-                (stored_gmail_message_id, source_key, index, notice["title"], notice["event_date"],
+                (source_key, index, notice["title"], notice["event_date"],
                  years, audience["classes"], json.dumps(notice["date_evidence"]),
                  json.dumps(notice["evidence"]), json.dumps(notice["audience_evidence"]),
                  audience["review"]),

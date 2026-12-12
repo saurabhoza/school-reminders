@@ -71,10 +71,19 @@ Acceptance: retrieve matching emails with source evidence without modifying mail
 
 ## 4. Database storage
 
-- [ ] Agree database choice; SQLite is an option for a local application.
-- [ ] Store source emails separately from linked activities, retaining original
-  content, Gmail message/thread IDs, receipt dates, activity dates, and evidence.
-- [ ] Add migrations and idempotent ingestion keyed by Gmail message ID.
+- [x] Use the existing Supabase Postgres database and pgvector for the mail archive and passage vectors.
+- [x] Use the reminders' `public` schema for both archive tables, with row-level
+  security and no client API grants on the archive.
+- [x] Add opt-in archiving of original MIME and readable email snapshots,
+  keyed by Gmail message ID. Archive and stage derived passages before classification.
+- [x] Add private passage storage, full-text indexing after explicit approval,
+  and a retryable MiniLM embedding job in the daily workflow.
+- [x] Add a local command to embed questions with MiniLM and rank approved
+  Supabase passages by cosine similarity.
+- [ ] Apply and verify the archive migration on a disposable Postgres database
+  and pilot the opt-in workflow in the configured environment.
+- [ ] Persist Sway snapshots and link structured notice evidence to archived sources.
+- [ ] Automate passage eligibility and add authorized parent-facing search.
 - [ ] Handle duplicate announcements, corrections, rescheduling, and cancellation.
 - [ ] Agree retention and backups.
 
@@ -90,7 +99,7 @@ allowance and spending controls before enabling the workflow.
 - [x] Implement unattended read-only Gmail OAuth, Actions secret inputs, private
   logging and SMTP digest delivery for the previous London calendar day.
 - [ ] Configure repository secrets and verify the first hosted delivery.
-- [x] Show scan progress and per-email counts. Enable detailed subject, date and Groq response logs in the daily workflow.
+- [x] Show scan progress and per-email counts without email subjects or Groq replies in hosted workflow logs.
 - [ ] Persist checkpoints and sent-reminder IDs outside the temporary runner.
   Catch up after delayed or missed runs, and ensure retries do not send duplicates.
 - [ ] Test a scheduled synthetic run and a repeated run before enabling live mail.
@@ -110,5 +119,20 @@ allowance and spending controls before enabling the workflow.
 - [ ] Prevent duplicate reminders; provide review for uncertain activities.
 - [ ] Add explicitly invoked integration tests and deployment instructions.
 
-Next, verify Groq on synthetic notices. Attachment and other linked-document handling,
-durable storage, and event reminder timing remain open decisions.
+## 6. Chat interaction API
+
+- [x] Add versioned FastAPI endpoints for chat turns and citation lookup, with
+  an OpenAPI contract for the future UI.
+- [x] Exercise bearer authentication, follow-up context, citation authorization,
+  and answer states offline using a local synthetic demo.
+- [x] Connect the local preview to hybrid search over approved synthetic
+  Supabase samples. Return exact passages and citations, and block unrelated
+  questions before embedding or search. Compare top results with vector-only search.
+- [x] Add a local browser chat for the synthetic preview with clickable citations.
+- [ ] Connect parent sign-in and authorized calendar and passage retrieval before
+  enabling chat with real school data.
+- [ ] Build the parent chat UI.
+
+Archive work continues with migration verification and an ingestion pilot.
+Attachment extraction, other linked-document handling, and event reminder timing
+remain open decisions.

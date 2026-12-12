@@ -15,7 +15,7 @@ Implement the [architecture review](architecture-review.md) in order. The first 
 
 - [ ] Repair the fresh and legacy migration paths using the failure reproduced in step 1. Preserve source keys, reminder IDs, and delivery relationships. Check migration history before changing a migration already applied to a database. Keep the Python writer compatible with the selected transition.
 - [ ] Add restrictive storage for raw MIME, plus migrations for linked source snapshots, mailbox state, processing jobs, and passages. Keep the real Gmail message ID distinct from pasted or standalone Sway source keys. Add uniqueness for message identity, stage and processing version, and passage spans. Require each passage and evidence record to reference its source snapshot.
-- [ ] Set up separate roles for sync, processing and future chat. Keep source tables private. Give chat read access to eligible excerpts and verified fields through a constrained retrieval interface. Seed tests with two parent identities so that access failures can be tested even though the pilot has one household.
+- [ ] Set up separate roles for sync, processing and future chat. Keep the archive tables in the reminders' `public` schema with row-level security and direct client API grants revoked. Give chat read access to eligible excerpts and verified fields through a constrained retrieval interface. Seed tests with two parent identities so that access failures can be tested even though the pilot has one household.
 - [ ] Exercise the new migration path on both database shapes and rehearse a restore in an isolated environment. Verify that the old weekly reminder query still returns the same synthetic results.
 
 **Exit check** Both database shapes migrate successfully. Existing delivery references survive. A chat role cannot retrieve raw MIME or write archive data.
@@ -71,7 +71,9 @@ Implement the [architecture review](architecture-review.md) in order. The first 
 
 ## 8. Add private parent chat
 
-- [ ] Add the FastAPI query and citation endpoints behind parent sign-in. Derive source access from the authenticated identity. Give the chat database role access to the minimal published retrieval data and verify the same authorization on direct citation requests.
+- [x] Add versioned FastAPI query and citation endpoints with a runnable synthetic demo and an OpenAPI contract for the UI. Pass identity and audience from a trusted credential verifier to both endpoints.
+- [x] Connect the local preview to the approved synthetic Supabase sample. Gate the supported school questions before search and verify citation access using the current approval.
+- [ ] Connect parent sign-in and the authorized evidence backend. Give the chat database role access to the minimal published retrieval data and verify the same authorization on direct citation requests.
 - [ ] Reuse the search request gate before any chat retrieval or generation. Recheck follow-up questions against the active policy and authenticated identity. For a mixed request, handle only the independently supported part.
 - [ ] Route calendar-window questions to eligible structured reminders and explanatory questions to passage retrieval. Send only the relevant approved excerpts to the local model. For the pilot, render verified fields using templates and let the model select supporting excerpts by ID. Validate relevance and IDs before display. Apply the same disclosure checks to quotes, titles, links, adjacent passages and failure responses.
 - [ ] Test unrelated questions, legitimate school paraphrases, mixed requests, prompt instructions in emails and follow-ups, cross-account lookups, guessed citation IDs, and attempts to retrieve full messages or reconstruct them through repeated requests. Verify blocked queries make no retrieval or answer-model call. Keep persistent transcripts and shared caches off for the pilot.

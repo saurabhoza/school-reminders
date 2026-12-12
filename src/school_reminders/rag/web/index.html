@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'">
+  <title>School Reminders</title>
+  <link rel="stylesheet" href="styles.css">
+  <script src="chat.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-content">
+      <a class="brand" href="./">School Reminders</a>
+      <button id="disconnect" class="quiet" type="button" hidden>Disconnect</button>
+    </div>
+  </header>
+  <main>
+    <h1>Ask about school mail</h1>
+    <p class="intro">Find the date or packing instructions for the Year 4 museum trip.</p>
+
+    <form id="access" class="panel access">
+      <h2>Open local preview</h2>
+      <label for="token">Local access token</label>
+      <div class="input-row">
+        <input id="token" type="password" autocomplete="off" required>
+        <button type="submit">Continue</button>
+      </div>
+    </form>
+
+    <section id="chat" class="panel" aria-label="School mail chat" hidden>
+      <div id="transcript" role="log" aria-label="Conversation" aria-live="polite"></div>
+      <div id="examples" class="examples" aria-label="Example questions">
+        <button type="button" class="example">When is the museum trip?</button>
+        <button type="button" class="example">Do I need to send food for the museum trip?</button>
+      </div>
+      <form id="composer" class="composer">
+        <label for="question">Your question</label>
+        <div class="input-row">
+          <textarea id="question" rows="1" maxlength="500" required></textarea>
+          <button id="send" type="submit">Send</button>
+        </div>
+        <p id="chat-status" role="status"></p>
+      </form>
+    </section>
+  </main>
+  <dialog id="citation" aria-labelledby="citation-title">
+    <div class="dialog-heading">
+      <h2 id="citation-title">Source passage</h2>
+      <button id="close-citation" type="button" class="quiet">Close</button>
+    </div>
+    <p id="citation-status" role="status"></p>
+    <blockquote id="citation-quote" hidden></blockquote>
+  </dialog>
+</body>
+</html>

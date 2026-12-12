@@ -22,8 +22,15 @@ dependencies = [
 requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
+[project.optional-dependencies]
+chat = ["fastapi>=0.115.12,<1", "uvicorn>=0.34,<1"]
+embeddings = ["sentence-transformers>=5.1,<6", "huggingface-hub>=0.34,<2"]
+
 [project.scripts]
 school-reminders = "school_reminders.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+"school_reminders.rag" = ["web/*.html", "web/*.css", "web/*.js"]

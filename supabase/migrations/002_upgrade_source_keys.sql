@@ -12,16 +12,23 @@ SET source_key = gmail_message_id,
 WHERE source_key IS NULL;
 
 ALTER TABLE reminders ADD COLUMN IF NOT EXISTS source_key TEXT;
-UPDATE reminders
-SET source_key = source_emails.source_key
-FROM source_emails
-WHERE reminders.source_key IS NULL
-  AND reminders.gmail_message_id = source_emails.gmail_message_id;
 
 DO $$
 DECLARE
     constraint_name TEXT;
 BEGIN
+    IF EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema = 'public'
+          AND table_name = 'reminders'
+          AND column_name = 'gmail_message_id'
+    ) THEN
+        UPDATE reminders
+        SET source_key = source_emails.source_key
+        FROM source_emails
+        WHERE reminders.source_key IS NULL
+          AND reminders.gmail_message_id = source_emails.gmail_message_id;
+    END IF;
     FOR constraint_name IN
         SELECT conname FROM pg_constraint
         WHERE conrelid = 'reminders'::regclass
@@ -30,6 +37,7 @@ BEGIN
     LOOP
         EXECUTE format('ALTER TABLE reminders DROP CONSTRAINT %I', constraint_name);
     END LOOP;
+    ALTER TABLE reminders DROP CONSTRAINT IF EXISTS reminders_source_key_fkey;
     FOR constraint_name IN
         SELECT conname FROM pg_constraint
         WHERE conrelid = 'source_emails'::regclass AND contype = 'p'
@@ -50,7 +58,6 @@ CREATE UNIQUE INDEX IF NOT EXISTS source_emails_gmail_message_id_key
 
 ALTER TABLE reminders ALTER COLUMN source_key SET NOT NULL;
 
-ALTER TABLE reminders DROP CONSTRAINT IF EXISTS reminders_source_key_fkey;
 ALTER TABLE reminders DROP CONSTRAINT IF EXISTS reminders_source_key_notice_index_key;
 ALTER TABLE reminders
     ADD CONSTRAINT reminders_source_key_fkey
