@@ -1,9 +1,9 @@
 """Split readable mail text while preserving snapshot coordinates."""
 
 import re
-from dataclasses import dataclass
 from re import Pattern
 
+from school_reminders.domain.rag_passage import Passage
 
 # Conservative character cap for MiniLM. The encoder also checks its tokenizer.
 MAX_PASSAGE_CHARS = 240
@@ -13,15 +13,6 @@ BOUNDARIES = (
     re.compile(r"[.!?](?=\s)"),
     re.compile(r"\s+"),
 )
-
-
-@dataclass(frozen=True)
-class Passage:
-    """Verbatim text with zero-based, end-exclusive character offsets."""
-
-    start: int
-    end: int
-    text: str
 
 
 def _last_boundary(pattern: Pattern[str], window: str) -> int:

@@ -5,7 +5,9 @@ from uuid import uuid4
 
 import httpx
 
-from school_reminders.rag.chat import ChatRequest, ChatUnavailable, ParentScope
+from school_reminders.domain.parent_scope import ParentScope
+from school_reminders.dto.chat import ChatRequest
+from school_reminders.rag.chat import ChatUnavailable
 
 if find_spec("fastapi") is not None:
     from school_reminders.rag.chat_api import create_app

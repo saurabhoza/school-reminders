@@ -5,6 +5,7 @@ const chat = document.querySelector("#chat");
 const composer = document.querySelector("#composer");
 const question = document.querySelector("#question");
 const send = document.querySelector("#send");
+const allEvents = document.querySelector("#all-events");
 const transcript = document.querySelector("#transcript");
 const status = document.querySelector("#chat-status");
 const dialog = document.querySelector("#citation");
@@ -48,6 +49,7 @@ disconnect.addEventListener("click", () => {
   transcript.replaceChildren();
   question.value = "";
   send.disabled = false;
+  allEvents.disabled = false;
   status.textContent = "";
   chat.hidden = true;
   disconnect.hidden = true;
@@ -75,7 +77,72 @@ async function request(active, path, body) {
   return response.json();
 }
 
-function appendMessage(speaker, message, kind, citations = []) {
+function citationButton(citation) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "source-link";
+  button.textContent = citation.email?.subject || citation.title;
+  button.addEventListener("click", () => openCitation(citation.id));
+  return button;
+}
+
+const eventDateFormatter = new Intl.DateTimeFormat("en-GB", {
+  timeZone: "Europe/London", day: "numeric", month: "short", year: "numeric",
+});
+
+function appendEvents(article, {events, grouped}) {
+  if (!events.length) return;
+  const list = document.createElement("ul");
+  list.className = "event-list";
+  const pageSize = 8;
+  const pageCount = Math.ceil(events.length / pageSize);
+  let page = 0;
+  const controls = document.createElement("div");
+  controls.className = "event-pages";
+  const previous = document.createElement("button");
+  const next = document.createElement("button");
+  const indicator = document.createElement("span");
+  previous.type = next.type = "button";
+  previous.textContent = "Previous events";
+  next.textContent = "Next events";
+  indicator.setAttribute("aria-live", "polite");
+  controls.append(previous, indicator, next);
+
+  function render() {
+    list.replaceChildren();
+    const first = page * pageSize;
+    let group = null;
+    for (const event of events.slice(first, first + pageSize)) {
+      if (grouped && event.group !== group) {
+        group = event.group;
+        const heading = document.createElement("li");
+        heading.className = "event-group";
+        heading.textContent = { upcoming: "Upcoming", past: "Past", undated: "Date unconfirmed" }[group];
+        list.append(heading);
+      }
+      const item = document.createElement("li");
+      const title = document.createElement("strong");
+      const details = document.createElement("p");
+      title.textContent = event.title;
+      const date = event.event_date
+        ? eventDateFormatter.format(new Date(`${event.event_date}T12:00:00Z`))
+        : "Date unconfirmed";
+      details.textContent = `${date} · ${event.audience}`;
+      item.append(title, details, citationButton(event.citation));
+      list.append(item);
+    }
+    previous.disabled = page === 0;
+    next.disabled = page + 1 === pageCount;
+    indicator.textContent = `${first + 1}–${Math.min(first + pageSize, events.length)} of ${events.length}`;
+  }
+  previous.addEventListener("click", () => { page -= 1; render(); });
+  next.addEventListener("click", () => { page += 1; render(); });
+  render();
+  article.append(list);
+  if (pageCount > 1) article.append(controls);
+}
+
+function appendMessage(speaker, message, kind, citations = [], eventList = null) {
   const article = document.createElement("article");
   article.classList.add("message", kind);
   const name = document.createElement("p");
@@ -85,12 +152,7 @@ function appendMessage(speaker, message, kind, citations = []) {
   text.textContent = message;
   article.append(name, text);
   for (const citation of citations) {
-    const button = document.createElement("button");
-    button.type = "button";
-    button.className = "source-link";
-    button.textContent = citation.email?.subject || citation.title;
-    button.addEventListener("click", () => openCitation(citation.id));
-    article.append(button);
+    article.append(citationButton(citation));
     if (citation.received_date) {
       const received = document.createElement("p");
       received.className = "source-meta";
@@ -98,6 +160,7 @@ function appendMessage(speaker, message, kind, citations = []) {
       article.append(received);
     }
   }
+  if (eventList) appendEvents(article, eventList);
   transcript.append(article);
   transcript.scrollTop = transcript.scrollHeight;
 }
@@ -135,43 +198,55 @@ async function openCitation(id) {
   }
 }
 
-composer.addEventListener("submit", async (event) => {
-  event.preventDefault();
+async function sendMessage(message, showAll = false) {
   const active = session;
-  const message = question.value.trim();
   if (!active || !message || send.disabled) return;
 
   send.disabled = true;
-  question.value = "";
+  allEvents.disabled = true;
+  if (!showAll) question.value = "";
   appendMessage("You", message, "you");
   status.textContent = "Checking school mail…";
   try {
     const body = { message };
     if (active.context) body.context_citation_id = active.context;
-    const result = await request(active, "/api/v1/chat/query", body);
+    const result = showAll
+      ? await request(active, "/api/v1/chat/events")
+      : await request(active, "/api/v1/chat/query", body);
     if (active !== session) return;
-    appendMessage("School Reminders", result.answer, result.status, result.citations);
+    appendMessage("School Reminders", result.answer, result.status, result.citations, result.event_list);
     active.context = result.citations[0]?.id ?? null;
     status.textContent = "";
   } catch (error) {
     if (active === session) {
-      question.value = message;
+      if (!showAll) question.value = message;
       status.textContent = error instanceof TypeError ? "Could not reach the local API." : error.message;
     }
   } finally {
     if (active === session) {
       send.disabled = false;
+      allEvents.disabled = false;
       question.focus();
     }
   }
+}
+
+composer.addEventListener("submit", (event) => {
+  event.preventDefault();
+  sendMessage(question.value.trim());
 });
+allEvents.addEventListener("click", () => sendMessage("Show me all events", true));
 
 async function loadAccessMode() {
   try {
     const response = await fetch("/api/v1/chat/access");
-    if (response.ok && (await response.json()).token_required === false) {
-      startSession(null);
-      return;
+    if (response.ok) {
+      const mode = await response.json();
+      allEvents.hidden = mode.calendar_available !== true;
+      if (mode.token_required === false) {
+        startSession(null);
+        return;
+      }
     }
   } catch {
     // Fall back to the token form if the server's access mode is unavailable.

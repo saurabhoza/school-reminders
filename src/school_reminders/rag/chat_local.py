@@ -2,22 +2,27 @@
 
 import os
 import re
-from dataclasses import dataclass
-from datetime import date, datetime, timezone
+from datetime import date, datetime
 from typing import TYPE_CHECKING
 from uuid import NAMESPACE_URL, UUID, uuid5
-from zoneinfo import ZoneInfo
 
 from fastapi import FastAPI
 
 from school_reminders.database import connect_database
 from school_reminders.domain.audience import CLASS_YEARS
+from school_reminders.domain.parent_scope import ParentScope
+from school_reminders.domain.rag_calendar import CalendarQuery
+from school_reminders.domain.rag_passage import PassageExcerpt
+from school_reminders.dto.chat import ChatRequest, ChatResponse, Citation, CitedEmail
 from school_reminders.email.gmail import validate_sender
-from school_reminders.rag.chat import ChatRequest, ChatResponse, ChatUnavailable, Citation, CitedEmail, ParentScope
+from school_reminders.rag.calendar_chat import (
+    LONDON, email_received_date, list_events, reopen_event_citation, requested_audience,
+)
+from school_reminders.rag.chat import ChatUnavailable
 from school_reminders.rag.chat_api import create_local_chat_app
 from school_reminders.rag.embeddings import MODEL_ID, embed_passages
+from school_reminders.rag.event_intent import calendar_query
 from school_reminders.rag.repository import (
-    PassageExcerpt,
     archived_email_details,
     archived_ids_for_sender,
     hybrid_search_passages,
@@ -44,21 +49,12 @@ NON_LOOKUP = re.compile(
 )
 
 
-def _email_received_date(received_ms: str) -> date | None:
-    """Interpret Gmail's receipt timestamp as a London calendar date."""
-    try:
-        received = datetime.fromtimestamp(int(received_ms) / 1000, timezone.utc)
-        return received.astimezone(ZoneInfo("Europe/London")).date()
-    except (ValueError, OverflowError, OSError):
-        return None
-
-
-@dataclass(frozen=True)
 class LocalPassageBackend:
     """Search configured samples or one sender's archive for the local operator."""
 
-    gmail_message_ids: tuple[str, ...]
-    archive_sender: str | None = None
+    def __init__(self, gmail_message_ids: tuple[str, ...], archive_sender: str | None = None) -> None:
+        self.gmail_message_ids = gmail_message_ids
+        self.archive_sender = archive_sender
 
     def _source_ids(self, connection: "Connection") -> tuple[str, ...]:
         if self.archive_sender:
@@ -73,7 +69,7 @@ class LocalPassageBackend:
         if details is None:
             return None
         email = CitedEmail(
-            subject=details.subject, received_date=_email_received_date(details.received_ms), body=details.body,
+            subject=details.subject, received_date=email_received_date(details.received_ms), body=details.body,
         )
         return Citation(
             id=self._citation_id(passage), title=details.subject.strip()[:160] or "School email",
@@ -91,6 +87,15 @@ class LocalPassageBackend:
         if not re.search(r"\w", message) or (follow_up and context_id is None):
             return ChatResponse(status="clarification_required", answer="Which school topic or event do you mean?")
 
+        today = datetime.now(LONDON).date()
+        try:
+            calendar = None if follow_up else calendar_query(message, today)
+        except ValueError:
+            return ChatResponse(status="clarification_required", answer="Which events or date range do you mean?")
+        except (ImportError, OSError) as error:
+            raise ChatUnavailable("The local calendar router is unavailable.") from error
+        if calendar is not None:
+            return self._calendar_response(parent, calendar, today)
         named_class = CLASS_PHRASE.search(message)
         try:
             with connect_database() as connection:
@@ -117,14 +122,36 @@ class LocalPassageBackend:
             raise ChatUnavailable("Could not search the school mail archive.") from error
         return ChatResponse(status="no_evidence", answer="I couldn't find a relevant passage in the school mail archive.")
 
+    def all_events_for(self, parent: ParentScope) -> ChatResponse:
+        """Open the same calendar action directly with an unbounded date scope."""
+        return self._calendar_response(parent, CalendarQuery(), datetime.now(LONDON).date())
+
+    def _calendar_response(self, parent: ParentScope, query: CalendarQuery, today: date) -> ChatResponse:
+        if parent != LOCAL_PARENT:
+            return ChatResponse(status="out_of_scope", answer="I can list events for your school year or class.")
+        try:
+            school_class = requested_audience(query.audience, parent)
+        except ValueError as error:
+            return ChatResponse(status="out_of_scope", answer=str(error))
+        try:
+            with connect_database() as connection:
+                return list_events(
+                    connection, self._source_ids(connection), parent, query, today=today, requested_class=school_class,
+                )
+        except Exception as error:
+            raise ChatUnavailable("Could not list events from the school archive.") from error
+
     def citation_for(self, parent: ParentScope, citation_id: UUID) -> Citation | None:
         """Recheck source eligibility against Supabase whenever a citation is opened."""
         if parent != LOCAL_PARENT:
             return None
         try:
             with connect_database() as connection:
-                passage = self._scoped_excerpt(connection, citation_id, self._source_ids(connection))
-                return self._citation(connection, passage) if passage is not None else None
+                source_ids = self._source_ids(connection)
+                passage = self._scoped_excerpt(connection, citation_id, source_ids)
+                if passage is not None:
+                    return self._citation(connection, passage)
+                return reopen_event_citation(connection, source_ids, parent, citation_id)
         except Exception as error:
             raise ChatUnavailable("Could not read the school mail citation.") from error
 
@@ -147,7 +174,8 @@ def create_local_app() -> FastAPI:
     elif any(not re.fullmatch(r"synthetic-[a-z0-9-]+", message_id) for message_id in message_ids):
         raise ValueError("Set SCHOOL_CHAT_SAMPLE_GMAIL_ID or SCHOOL_CHAT_SAMPLE_GMAIL_IDS to synthetic message IDs.")
     token_setting = None if os.getenv("SCHOOL_CHAT_LOCAL_NO_AUTH") == "1" else "SCHOOL_CHAT_LOCAL_TOKEN"
+    backend = LocalPassageBackend(message_ids, archive_sender or None)
     return create_local_chat_app(
         token_setting=token_setting, parent=LOCAL_PARENT, loopback_only=bool(archive_sender),
-        backend=LocalPassageBackend(message_ids, archive_sender or None),
+        backend=backend, event_listing=backend.all_events_for,
     )

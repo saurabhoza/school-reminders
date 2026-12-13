@@ -84,9 +84,17 @@ button:disabled { cursor: wait; opacity: .65; }
 .message .speaker { margin-bottom: 4px; color: var(--muted); font-size: .78rem; font-weight: 650; }
 .source-link { margin-top: 9px; font-size: .85rem; text-decoration: underline; text-underline-offset: .2em; }
 .message .source-meta, dialog .source-meta { margin: 6px 0 0; color: var(--muted); font-size: .82rem; }
+.event-list { margin: 12px 0 0; padding: 0; list-style: none; }
+.event-list li { padding: 12px 0; border-top: 1px solid var(--line); }
+.event-list li p { color: var(--muted); font-size: .85rem; }
+.event-pages { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: .85rem; }
+.event-pages button:disabled { cursor: default; }
 #citation-email h3 { margin: 16px 0 6px; font-size: .9rem; }
 #citation-body { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .composer { padding: 16px 24px; border-top: 1px solid var(--line); }
+.composer-tools { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.composer-tools button { font-size: .85rem; }
+.event-list .event-group { padding: 8px 0 2px; border: 0; font-weight: 700; }
 #chat-status { margin: 8px 0 0; font-size: .85rem; color: var(--muted); }
 #chat-status:empty, #citation-status:empty { display: none; }
 dialog {

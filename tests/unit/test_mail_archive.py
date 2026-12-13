@@ -4,10 +4,11 @@ from io import StringIO
 from unittest.mock import MagicMock, patch
 
 from school_reminders.cli import main
+from school_reminders.domain.rag_passage import PendingEmbedding
 from school_reminders.email.mime import normalize_message
 from school_reminders.rag import embeddings
 from school_reminders.rag.passages import MAX_PASSAGE_CHARS, split_passages
-from school_reminders.rag.repository import PendingEmbedding, archive_mail, save_embeddings
+from school_reminders.rag.repository import archive_mail, save_embeddings
 from test_gmail import resource
 
 

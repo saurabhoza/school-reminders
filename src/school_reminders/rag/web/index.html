@@ -31,7 +31,10 @@
     <section id="chat" class="panel" aria-label="School mail chat" hidden>
       <div id="transcript" role="log" aria-label="Conversation" aria-live="polite"></div>
       <form id="composer" class="composer">
-        <label for="question">Your question</label>
+        <div class="composer-tools">
+          <label for="question">Your question</label>
+          <button id="all-events" class="quiet" type="button" hidden>All events</button>
+        </div>
         <div class="input-row">
           <textarea id="question" rows="1" maxlength="500" required></textarea>
           <button id="send" type="submit">Send</button>

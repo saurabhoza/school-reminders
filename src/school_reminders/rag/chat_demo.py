@@ -5,7 +5,8 @@ from uuid import UUID
 
 from fastapi import FastAPI
 
-from school_reminders.rag.chat import ChatRequest, ChatResponse, Citation, CitedEmail, ParentScope
+from school_reminders.domain.parent_scope import ParentScope
+from school_reminders.dto.chat import ChatRequest, ChatResponse, Citation, CitedEmail
 from school_reminders.rag.chat_api import create_local_chat_app
 
 DEMO_PARENT = ParentScope(household_id="demo", year="Year 4")

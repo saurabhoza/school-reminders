@@ -360,6 +360,11 @@ sync, disclosure rules and the private chat rollout.
 
 ## Develop a UI for school chat
 
+RAG domain values live in [the domain package](src/school_reminders/domain).
+The [chat DTO module](src/school_reminders/dto/chat.py) defines the REST request
+and response fields, and the [calendar intent DTO](src/school_reminders/dto/calendar_intent.py)
+validates the local model's filter payload.
+
 The versioned FastAPI service provides two JSON endpoints for the chat UI. The
 local demo uses scripted questions and a synthetic Year 4 notice. It runs without
 Gmail, Supabase or a model. Parent-facing deployment requires the identity and
@@ -380,7 +385,8 @@ For a browser UI under development, proxy `/api` through the UI's dev server.
 
 | Endpoint | Request and response |
 | --- | --- |
-| `POST /api/v1/chat/query` | Send `{"message":"When is the museum trip?"}` as JSON. The response contains `status`, `answer` and `citations`. The optional `context_citation_id` field supplies a citation from the previous answer. |
+| `POST /api/v1/chat/query` | Send `{"message":"When is the museum trip?"}` as JSON. The response contains `status`, `answer` and `citations`. Calendar queries also return `event_list` with a source for each event. The optional `context_citation_id` field supplies a citation from the previous passage answer. |
+| `GET /api/v1/chat/events` | The local calendar endpoint lists the authorized catalogue across all dates. The **All events** button calls this endpoint directly. |
 | `GET /api/v1/chat/citations/{citation_id}` | Returns the authorized citation with its `id`, `title`, exact `quote`, `source_kind`, optional `received_date`, and archived `email` details when available. The same citation appears in the query response. |
 
 In the scripted demo, use “What should I bring?” with the trip's `context_citation_id` to exercise a
@@ -457,6 +463,23 @@ python -m uvicorn school_reminders.rag.chat_local:create_local_app --factory --h
 Use this loopback-only mode for the mailbox operator. The bearer token can
 open cited email bodies from the configured sender. The preview searches the
 existing Supabase archive without contacting Gmail.
+
+Ask “Any school functions?” or “What’s on next week?” to list matching
+reminders. The local model selects the action and optional filters. General
+calendar questions include today and the next 29 days in Europe/London.
+Ask for a specific week, month, ISO date range, or events in the latest
+newsletter to change the scope. “Show me all events” and **All events** both
+show the full authorized catalogue, grouped into upcoming, past and undated.
+Results include the linked email for each event and flag missing extraction
+records or source links. Questions about a particular event use passage search.
+
+The pinned Qwen router runs on the local CPU from cached files. Download the
+public weights once to enable chat routing. The download sends no school or
+chat content. The **All events** button works without the model.
+
+```powershell
+python -c "from huggingface_hub import snapshot_download; from school_reminders.rag.event_intent import MODEL, REVISION; snapshot_download(MODEL, revision=REVISION, token=False, allow_patterns=['*.json', '*.safetensors', 'merges.txt'])"
+```
 
 For token-free local development, set `$env:SCHOOL_CHAT_LOCAL_NO_AUTH = "1"`
 before running the preview command above. The chat opens directly on

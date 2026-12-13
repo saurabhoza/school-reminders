@@ -12,6 +12,7 @@ from uuid import uuid4
 import httpx
 
 from school_reminders.domain.email_message import EmailMessage as ArchivedEmail
+from school_reminders.domain.rag_passage import PendingEmbedding
 from school_reminders.email.mime import normalize_message
 
 
@@ -37,7 +38,7 @@ class HybridSearchLiveTests(unittest.IsolatedAsyncioTestCase):
         from school_reminders.database import connect_database
         from school_reminders.rag import chat_local
         from school_reminders.rag.embeddings import MODEL_ID, embed_passages
-        from school_reminders.rag.repository import PendingEmbedding, archive_mail, save_embeddings
+        from school_reminders.rag.repository import archive_mail, save_embeddings
 
         source_id = f"synthetic-swimming-{uuid4().hex}"
         quote = "Please bring a towel and swimwear for Thursday swimming."
@@ -74,7 +75,7 @@ class HybridSearchLiveTests(unittest.IsolatedAsyncioTestCase):
         from school_reminders.rag import chat_local
         from school_reminders.rag.embeddings import MODEL_ID, embed_passages
         from school_reminders.rag.repository import (
-            PendingEmbedding, archive_mail, hybrid_search_passages, save_embeddings, search_passages,
+            archive_mail, hybrid_search_passages, save_embeddings, search_passages,
         )
 
         base = f"synthetic-hybrid-{uuid4().hex}"

@@ -5,7 +5,8 @@ from unittest.mock import patch
 
 import httpx
 
-from school_reminders.rag.repository import ArchivedEmailDetails, PassageExcerpt
+from school_reminders.domain.rag_passage import ArchivedEmailDetails, PassageExcerpt
+from school_reminders.dto.chat import ChatResponse
 
 if find_spec("fastapi") is not None:
     from school_reminders.rag import chat_local
@@ -28,6 +29,9 @@ class LocalChatTests(unittest.IsolatedAsyncioTestCase):
             app = chat_local.create_local_app()
         self.client = httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test")
         self.addAsyncCleanup(self.client.aclose)
+        route = patch("school_reminders.rag.event_intent._model_route", return_value="mail")
+        self.route = route.start()
+        self.addCleanup(route.stop)
 
     async def test_local_app_serves_the_chat_page_and_script_without_embedding_the_token(self):
         page = await self.client.get("/chat/")
@@ -39,7 +43,7 @@ class LocalChatTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(script.status_code, 200)
         self.assertIn("/api/v1/chat/query", script.text)
         mode = await self.client.get("/api/v1/chat/access")
-        self.assertEqual(mode.json(), {"token_required": True})
+        self.assertEqual(mode.json(), {"token_required": True, "calendar_available": True})
         self.assertEqual((await self.client.post(QUERY, json={"message": "trip"})).status_code, 401)
 
     async def test_returns_the_ranked_excerpt_and_rechecks_citation_source(self):
@@ -76,6 +80,23 @@ class LocalChatTests(unittest.IsolatedAsyncioTestCase):
         )
         lookup.assert_called_with(connection, (SAMPLE_ID,))
         email_lookup.assert_called_with(connection, match)
+
+    async def test_all_events_button_and_model_share_the_calendar_action(self):
+        self.route.return_value = "all"
+        with (
+            patch.object(chat_local, "connect_database"),
+            patch.object(chat_local, "list_events", return_value=ChatResponse(status="answered", answer="Calendar")) as list_events,
+        ):
+            self.assertEqual((await self.client.get("/api/v1/chat/events")).status_code, 401)
+            direct = await self.client.get("/api/v1/chat/events", headers=HEADERS)
+            self.route.assert_not_called()
+            chat = await self.client.post(QUERY, json={"message": "show me all events"}, headers=HEADERS)
+
+        self.route.assert_called_once_with("show me all events")
+        self.assertEqual(direct.json(), chat.json())
+        self.assertEqual(list_events.call_count, 2)
+        for call in list_events.call_args_list:
+            self.assertTrue(call.args[3].all_dates)
 
     async def test_blocks_obvious_non_lookup_and_clarifies_ambiguous_follow_ups(self):
         cases = (
@@ -155,7 +176,7 @@ class LocalChatTests(unittest.IsolatedAsyncioTestCase):
                 transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1:8000",
             ) as client:
                 mode = await client.get("/api/v1/chat/access")
-                self.assertEqual(mode.json(), {"token_required": False})
+                self.assertEqual(mode.json(), {"token_required": False, "calendar_available": True})
                 for headers, expected in (
                     ({"Origin": "https://example.com"}, 403),
                     ({"Origin": "http://127.0.0.1:8001"}, 403),

@@ -1,11 +1,11 @@
 """Store private mail snapshots and manage passage embedding work in Postgres."""
 
 from collections.abc import Sequence
-from dataclasses import dataclass
 from email.utils import getaddresses
 from typing import TYPE_CHECKING
 
 from school_reminders.domain.email_message import EmailMessage
+from school_reminders.domain.rag_passage import ArchivedEmailDetails, PassageExcerpt, PassageMatch, PendingEmbedding
 from school_reminders.rag.passages import split_passages
 
 if TYPE_CHECKING:
@@ -17,41 +17,6 @@ if TYPE_CHECKING:
 SEMANTIC_SIMILARITY = 0.38
 PARTIAL_KEYWORD_SIMILARITY = 0.43
 QUERY_FILLER = "please tell show find know about anything information details email mail school latest coming up"
-
-
-@dataclass(frozen=True)
-class PendingEmbedding:
-    """A passage and the exact text to embed."""
-
-    passage_id: int
-    body: str
-
-
-@dataclass(frozen=True)
-class PassageExcerpt:
-    """An excerpt with its exact coordinates in the archived mail."""
-
-    passage_id: int
-    gmail_message_id: str
-    start_char: int
-    end_char: int
-    body: str
-
-
-@dataclass(frozen=True)
-class PassageMatch(PassageExcerpt):
-    """A vector search result with its cosine similarity."""
-
-    similarity: float
-
-
-@dataclass(frozen=True)
-class ArchivedEmailDetails:
-    """Stored email metadata and the readable body."""
-
-    subject: str
-    received_ms: str
-    body: str | None
 
 
 def archive_mail(connection: "Connection", messages: Sequence[EmailMessage]) -> int:

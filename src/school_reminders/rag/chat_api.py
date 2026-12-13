@@ -12,23 +12,11 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from school_reminders.rag.chat import (
-    ChatBackend,
-    ChatRequest,
-    ChatResponse,
-    ChatUnavailable,
-    Citation,
-    ParentScope,
-)
-
-
-class ChatError(BaseModel):
-    """A public error message safe to display in the client."""
-
-    detail: str
+from school_reminders.domain.parent_scope import ParentScope
+from school_reminders.dto.chat import ChatAccessMode, ChatError, ChatRequest, ChatResponse, Citation
+from school_reminders.rag.chat import ChatBackend, ChatUnavailable
 
 
 def create_local_chat_app(
@@ -37,6 +25,7 @@ def create_local_chat_app(
     parent: ParentScope,
     backend: ChatBackend,
     loopback_only: bool = False,
+    event_listing: Callable[[ParentScope], ChatResponse] | None = None,
 ) -> FastAPI:
     """Serve the local UI with optional token-free loopback access."""
     expected = None
@@ -53,12 +42,12 @@ def create_local_chat_app(
 
     app = create_app(
         authenticate=authenticate, backend=backend, loopback_only=loopback_only,
-        development_parent=parent if token_setting is None else None,
+        development_parent=parent if token_setting is None else None, event_listing=event_listing,
     )
 
     @app.get("/api/v1/chat/access", include_in_schema=False)
-    def read_access_mode() -> dict[str, bool]:
-        return {"token_required": token_setting is not None}
+    def read_access_mode() -> ChatAccessMode:
+        return ChatAccessMode(token_required=token_setting is not None, calendar_available=event_listing is not None)
 
     app.mount("/chat", StaticFiles(directory=Path(__file__).with_name("web"), html=True), name="chat-ui")
     return app
@@ -70,6 +59,7 @@ def create_app(
     backend: ChatBackend,
     loopback_only: bool = False,
     development_parent: ParentScope | None = None,
+    event_listing: Callable[[ParentScope], ChatResponse] | None = None,
 ) -> FastAPI:
     """Create an API with a trusted credential verifier and scoped chat backend."""
     app = FastAPI(title="School Reminders Chat API", version="1.0.0")
@@ -123,6 +113,12 @@ def create_app(
     def query_chat(question: ChatRequest, parent: Annotated[ParentScope, Depends(require_parent)]) -> ChatResponse:
         """Submit a question scoped to the authenticated parent."""
         return backend.answer_for(parent, question)
+
+    if event_listing is not None:
+        @app.get("/api/v1/chat/events", responses=common_errors)
+        def get_events(parent: Annotated[ParentScope, Depends(require_parent)]) -> ChatResponse:
+            """List the authorized calendar directly."""
+            return event_listing(parent)
 
     @app.get(
         "/api/v1/chat/citations/{citation_id}",

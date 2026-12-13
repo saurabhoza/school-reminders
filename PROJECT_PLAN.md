@@ -123,6 +123,7 @@ allowance and spending controls before enabling the workflow.
 
 - [x] Add versioned FastAPI endpoints for chat turns and citation lookup, with
   an OpenAPI contract for the future UI.
+- [x] Define RAG domain values and chat REST DTOs in separate packages.
 - [x] Exercise bearer authentication, follow-up context, citation authorization,
   and answer states offline using a local synthetic demo.
 - [x] Connect the local preview to free-form hybrid search over scoped Supabase
@@ -131,6 +132,7 @@ allowance and spending controls before enabling the workflow.
 - [x] Add a local browser chat with clickable citations for synthetic samples
   or an explicitly configured school sender's archive.
 - [x] Add token-free development access restricted to loopback and same-origin requests.
+- [x] Use the local model to route event-list questions to cited reminder records, with a direct catalogue button.
 - [x] Include the email subject, received date and readable body in local preview citations.
 - [ ] Connect parent sign-in and authorized calendar and passage retrieval before
   enabling parent-facing chat.

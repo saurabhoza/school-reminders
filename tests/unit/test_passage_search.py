@@ -3,8 +3,9 @@ from contextlib import redirect_stdout
 from io import StringIO
 from unittest.mock import MagicMock, patch
 
+from school_reminders.domain.rag_passage import PassageExcerpt, PassageMatch
 from school_reminders.rag import search
-from school_reminders.rag.repository import PassageExcerpt, PassageMatch, archived_email_details, search_passages
+from school_reminders.rag.repository import archived_email_details, search_passages
 
 
 class PassageSearchTests(unittest.TestCase):
