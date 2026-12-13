@@ -1,0 +1,16 @@
+name: school-reminders-observability
+
+services:
+  phoenix:
+    image: arizephoenix/phoenix:version-23.0.0
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:6006:6006"
+    environment:
+      PHOENIX_HOST: "0.0.0.0"
+      PHOENIX_ENABLE_AUTH: "false"
+      PHOENIX_ALLOW_EXTERNAL_RESOURCES: "false"
+      PHOENIX_WORKING_DIR: /phoenix-data
+      PHOENIX_SQL_DATABASE_URL: sqlite:////phoenix-data/traces.db
+    volumes:
+      - ./data/phoenix:/phoenix-data

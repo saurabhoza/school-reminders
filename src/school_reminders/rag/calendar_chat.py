@@ -11,6 +11,7 @@ from school_reminders.domain.rag_calendar import ArchivedEvent, CalendarQuery
 from school_reminders.dto.chat import ChatEvent, ChatEventList, ChatResponse, Citation, CitedEmail
 from school_reminders.rag.event_intent import matching_event_titles
 from school_reminders.rag.event_repository import read_calendar_evidence
+from school_reminders.rag.observability import trace_step
 
 if TYPE_CHECKING:
     from psycopg import Connection
@@ -89,9 +90,14 @@ def list_events(
     requested_class: str | None,
 ) -> ChatResponse:
     """List eligible events chronologically and report archive processing gaps."""
-    evidence = read_calendar_evidence(
-        connection, source_ids, start=query.start, end=query.end, newsletter=query.newsletter,
-    )
+    with trace_step("supabase.calendar_query") as facts:
+        evidence = read_calendar_evidence(
+            connection, source_ids, start=query.start, end=query.end, newsletter=query.newsletter,
+        )
+        facts["source_count"] = len(evidence.sources)
+        facts["event_candidate_count"] = len(evidence.events)
+        facts["unprocessed_source_count"] = sum(not source.processed for source in evidence.sources)
+        facts["unlinked_event_count"] = evidence.unlinked
     if query.newsletter and not evidence.sources:
         return ChatResponse(status="no_evidence", answer="I couldn't identify a newsletter in the school mail archive.")
     if query.newsletter:

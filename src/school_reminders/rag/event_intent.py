@@ -8,6 +8,7 @@ from functools import lru_cache
 
 from school_reminders.domain.rag_calendar import CalendarQuery
 from school_reminders.dto.calendar_intent import CalendarFilters
+from school_reminders.rag.observability import record_model_tokens, trace_step
 
 
 MODEL = "Qwen/Qwen2.5-1.5B-Instruct"
@@ -69,10 +70,11 @@ def _load_router():
     from transformers import AutoModelForCausalLM, AutoTokenizer
 
     options = dict(revision=REVISION, local_files_only=True, trust_remote_code=False)
-    tokenizer = AutoTokenizer.from_pretrained(MODEL, padding_side="left", **options)
-    model = AutoModelForCausalLM.from_pretrained(
-        MODEL, use_safetensors=True, dtype=torch.float32, **options,
-    ).eval()
+    with trace_step("model.load_router", model=MODEL):
+        tokenizer = AutoTokenizer.from_pretrained(MODEL, padding_side="left", **options)
+        model = AutoModelForCausalLM.from_pretrained(
+            MODEL, use_safetensors=True, dtype=torch.float32, **options,
+        ).eval()
     return tokenizer, model
 
 
@@ -95,6 +97,7 @@ def _choose(
     labels = [tokenizer.encode(choice, add_special_tokens=False)[0] for choice in choices]
     with torch.inference_mode():
         logits = model(**inputs, logits_to_keep=1).logits[:, -1, labels]
+    record_model_tokens(int(inputs.attention_mask.sum().item()), generated_count=0)
     return [choices[index] for index in logits.argmax(dim=-1).tolist()]
 
 
@@ -110,6 +113,7 @@ def _model_filters(message: str, today: date) -> CalendarFilters:
             **inputs, max_new_tokens=80, do_sample=False,
             pad_token_id=tokenizer.eos_token_id, stop_strings=["}"], tokenizer=tokenizer,
         )
+    record_model_tokens(inputs.input_ids.shape[1], response.shape[1] - inputs.input_ids.shape[1])
     raw = tokenizer.decode(response[0, inputs.input_ids.shape[1]:], skip_special_tokens=True).strip()
     if raw.startswith("```"):
         raw = raw.partition("\n")[2].removesuffix("```").strip()
@@ -125,7 +129,9 @@ def _model_route(message: str) -> str:
 
 def calendar_query(message: str, today: date) -> CalendarQuery | None:
     """Use the model to choose a calendar or mail query, then validate its fields."""
-    route = _model_route(message)
+    with trace_step("model.select_route", model=MODEL, run_type="llm") as facts:
+        route = _model_route(message)
+        facts["route"] = route
     if route == "mail":
         return None
     if route == "upcoming":
@@ -133,7 +139,9 @@ def calendar_query(message: str, today: date) -> CalendarQuery | None:
     if route == "all":
         return CalendarQuery()
     if route == "filtered":
-        filters = _model_filters(message, today)
+        with trace_step("model.calendar_filters", model=MODEL, run_type="llm") as facts:
+            filters = _model_filters(message, today)
+            facts["scope"] = filters.scope
         # Preserve explicit standard dates when the model selects a calendar
         # query. The date tokens are data, not a rule for choosing the action.
         iso_dates = re.findall(r"\b\d{4}-\d{2}-\d{2}\b", message)
@@ -150,10 +158,14 @@ def matching_event_titles(category: str, titles: list[str]) -> set[str]:
     """Resolve optional categories against catalogue titles with the local model."""
     if not titles:
         return set()
-    labels = _choose(
-        CATEGORY_PROMPT, [json.dumps({"type": category, "title": title}) for title in titles], ("A", "B"),
-    )
-    return {title for title, label in zip(titles, labels, strict=True) if label == "A"}
+    with trace_step("model.match_event_category", model=MODEL, run_type="llm") as facts:
+        labels = _choose(
+            CATEGORY_PROMPT, [json.dumps({"type": category, "title": title}) for title in titles], ("A", "B"),
+        )
+        matches = {title for title, label in zip(titles, labels, strict=True) if label == "A"}
+        facts["candidate_count"] = len(titles)
+        facts["match_count"] = len(matches)
+        return matches
 
 
 def _resolve(filters: CalendarFilters, today: date) -> CalendarQuery:

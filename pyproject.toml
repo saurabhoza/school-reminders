@@ -10,6 +10,7 @@ dependencies = [
     "langchain-groq>=1,<2",
     "httpx>=0.23,<1",
     "langsmith>=0.3,<1",
+    "opentelemetry-api>=1.36,<2",
     "groq>=0.30,<2",
     "pydantic>=2,<3",
     "google-api-python-client>=2.0,<3",
@@ -23,7 +24,14 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project.optional-dependencies]
-chat = ["fastapi>=0.115.12,<1", "uvicorn>=0.34,<1"]
+chat = [
+    "fastapi>=0.115.12,<1",
+    "langchain-core>=1,<2",
+    "opentelemetry-exporter-otlp-proto-http>=1.36,<2",
+    "opentelemetry-sdk>=1.36,<2",
+    "requests>=2.32,<3",
+    "uvicorn>=0.34,<1",
+]
 embeddings = ["sentence-transformers>=5.1,<6", "huggingface-hub>=0.34,<2"]
 
 [project.scripts]

@@ -133,6 +133,8 @@ allowance and spending controls before enabling the workflow.
   or an explicitly configured school sender's archive.
 - [x] Add token-free development access restricted to loopback and same-origin requests.
 - [x] Use the local model to route event-list questions to cited reminder records, with a direct catalogue button.
+- [x] Compose chat routing and retrieval with LangChain and export opt-in, metadata-only OpenTelemetry traces to local Phoenix.
+- [x] Provide a local Phoenix Compose service with trace storage under `data/phoenix/`.
 - [x] Include the email subject, received date and readable body in local preview citations.
 - [ ] Connect parent sign-in and authorized calendar and passage retrieval before
   enabling parent-facing chat.

@@ -1,10 +1,11 @@
 """HTTP endpoints for chat messages and evidence excerpts."""
 
 import os
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
 from pathlib import Path
 from secrets import compare_digest
-from typing import Annotated
+from typing import TYPE_CHECKING, Annotated
 from uuid import UUID
 
 from fastapi import Depends, FastAPI, HTTPException, Request, Response, Security
@@ -17,6 +18,10 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from school_reminders.domain.parent_scope import ParentScope
 from school_reminders.dto.chat import ChatAccessMode, ChatError, ChatRequest, ChatResponse, Citation
 from school_reminders.rag.chat import ChatBackend, ChatUnavailable
+from school_reminders.rag.observability import create_phoenix_provider, trace_request
+
+if TYPE_CHECKING:
+    from opentelemetry.sdk.trace import TracerProvider
 
 
 def create_local_chat_app(
@@ -43,6 +48,7 @@ def create_local_chat_app(
     app = create_app(
         authenticate=authenticate, backend=backend, loopback_only=loopback_only,
         development_parent=parent if token_setting is None else None, event_listing=event_listing,
+        trace_provider=create_phoenix_provider(),
     )
 
     @app.get("/api/v1/chat/access", include_in_schema=False)
@@ -60,9 +66,20 @@ def create_app(
     loopback_only: bool = False,
     development_parent: ParentScope | None = None,
     event_listing: Callable[[ParentScope], ChatResponse] | None = None,
+    trace_provider: "TracerProvider | None" = None,
 ) -> FastAPI:
     """Create an API with a trusted credential verifier and scoped chat backend."""
-    app = FastAPI(title="School Reminders Chat API", version="1.0.0")
+    tracer = trace_provider.get_tracer("school_reminders.rag") if trace_provider is not None else None
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+        try:
+            yield
+        finally:
+            if trace_provider is not None:
+                trace_provider.shutdown()
+
+    app = FastAPI(title="School Reminders Chat API", version="1.0.0", lifespan=lifespan)
     bearer = HTTPBearer(auto_error=False)
     restrict_to_loopback = loopback_only or development_parent is not None
     if restrict_to_loopback:
@@ -109,24 +126,43 @@ def create_app(
         503: {"model": ChatError, "description": "Chat temporarily unavailable"},
     }
 
+    def traced_answer(name: str, response: Response, answer: Callable[[], ChatResponse]) -> ChatResponse:
+        with trace_request(tracer, name) as (trace_id, facts):
+            result = answer()
+            facts["outcome"] = result.status
+            event_items = result.event_list.events if result.event_list is not None else ()
+            facts["event_count"] = len(event_items)
+            facts["citation_count"] = len(result.citations) + len(event_items)
+            if trace_id is not None:
+                response.headers["X-Trace-ID"] = trace_id
+            return result
+
     @app.post("/api/v1/chat/query", responses=common_errors)
-    def query_chat(question: ChatRequest, parent: Annotated[ParentScope, Depends(require_parent)]) -> ChatResponse:
+    def query_chat(
+        question: ChatRequest, response: Response, parent: Annotated[ParentScope, Depends(require_parent)],
+    ) -> ChatResponse:
         """Submit a question scoped to the authenticated parent."""
-        return backend.answer_for(parent, question)
+        return traced_answer("school_chat.question", response, lambda: backend.answer_for(parent, question))
 
     if event_listing is not None:
         @app.get("/api/v1/chat/events", responses=common_errors)
-        def get_events(parent: Annotated[ParentScope, Depends(require_parent)]) -> ChatResponse:
+        def get_events(response: Response, parent: Annotated[ParentScope, Depends(require_parent)]) -> ChatResponse:
             """List the authorized calendar directly."""
-            return event_listing(parent)
+            return traced_answer("school_chat.all_events", response, lambda: event_listing(parent))
 
     @app.get(
         "/api/v1/chat/citations/{citation_id}",
         responses={**common_errors, 404: {"model": ChatError, "description": "Citation unavailable"}},
     )
-    def read_citation(citation_id: UUID, parent: Annotated[ParentScope, Depends(require_parent)]) -> Citation:
+    def read_citation(
+        citation_id: UUID, response: Response, parent: Annotated[ParentScope, Depends(require_parent)],
+    ) -> Citation:
         """Open an excerpt after checking current access."""
-        citation = backend.citation_for(parent, citation_id)
+        with trace_request(tracer, "school_chat.citation") as (trace_id, facts):
+            citation = backend.citation_for(parent, citation_id)
+            facts["found"] = citation is not None
+            if trace_id is not None:
+                response.headers["X-Trace-ID"] = trace_id
         if citation is None:
             raise HTTPException(404, "Citation unavailable.")
         return citation

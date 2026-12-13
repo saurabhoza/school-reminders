@@ -2,17 +2,21 @@
 
 import os
 import re
+from dataclasses import replace
 from datetime import date, datetime
 from typing import TYPE_CHECKING
 from uuid import NAMESPACE_URL, UUID, uuid5
 
 from fastapi import FastAPI
+from langchain_core.runnables import RunnableBranch, RunnableLambda
+from langsmith import tracing_context
 
 from school_reminders.database import connect_database
 from school_reminders.domain.audience import CLASS_YEARS
 from school_reminders.domain.parent_scope import ParentScope
 from school_reminders.domain.rag_calendar import CalendarQuery
 from school_reminders.domain.rag_passage import PassageExcerpt
+from school_reminders.domain.rag_turn import RagTurn
 from school_reminders.dto.chat import ChatRequest, ChatResponse, Citation, CitedEmail
 from school_reminders.email.gmail import validate_sender
 from school_reminders.rag.calendar_chat import (
@@ -22,6 +26,7 @@ from school_reminders.rag.chat import ChatUnavailable
 from school_reminders.rag.chat_api import create_local_chat_app
 from school_reminders.rag.embeddings import MODEL_ID, embed_passages
 from school_reminders.rag.event_intent import calendar_query
+from school_reminders.rag.observability import trace_step
 from school_reminders.rag.repository import (
     archived_email_details,
     archived_ids_for_sender,
@@ -55,17 +60,31 @@ class LocalPassageBackend:
     def __init__(self, gmail_message_ids: tuple[str, ...], archive_sender: str | None = None) -> None:
         self.gmail_message_ids = gmail_message_ids
         self.archive_sender = archive_sender
+        self._workflow = RunnableLambda(self._route, name="route_question") | RunnableBranch(
+            (lambda result: isinstance(result, ChatResponse), RunnableLambda(lambda reply: reply)),
+            (
+                lambda result: isinstance(result, RagTurn) and result.calendar is not None,
+                RunnableLambda(self._list_turn_events, name="list_events"),
+            ),
+            RunnableLambda(self._search_mail, name="search_school_mail"),
+        )
 
     def _source_ids(self, connection: "Connection") -> tuple[str, ...]:
-        if self.archive_sender:
-            return archived_ids_for_sender(connection, self.archive_sender)
-        return self.gmail_message_ids
+        with trace_step("supabase.archive_scope") as facts:
+            source_ids = (
+                archived_ids_for_sender(connection, self.archive_sender) if self.archive_sender
+                else self.gmail_message_ids
+            )
+            facts["source_count"] = len(source_ids)
+            return source_ids
 
     def _citation_id(self, passage: PassageExcerpt) -> UUID:
         return uuid5(NAMESPACE_URL, f"school-reminders:sample:{passage.gmail_message_id}:{passage.passage_id}")
 
     def _citation(self, connection: "Connection", passage: PassageExcerpt) -> Citation | None:
-        details = archived_email_details(connection, passage)
+        with trace_step("supabase.citation_source") as facts:
+            details = archived_email_details(connection, passage)
+            facts["found"] = details is not None
         if details is None:
             return None
         email = CitedEmail(
@@ -78,46 +97,63 @@ class LocalPassageBackend:
         )
 
     def answer_for(self, parent: ParentScope, question: ChatRequest) -> ChatResponse:
-        """Return a cited passage only when scoped search finds relevant evidence."""
+        """Run the LangChain workflow with an explicitly redacted tracing path."""
         message = " ".join(question.message.casefold().split()).rstrip("?.!")
-        if parent != LOCAL_PARENT or NON_LOOKUP.search(message):
-            return ChatResponse(status="out_of_scope", answer="I can look up information in school mail.")
-        context_id = question.context_citation_id
-        follow_up = FOLLOW_UP.fullmatch(message) is not None
-        if not re.search(r"\w", message) or (follow_up and context_id is None):
-            return ChatResponse(status="clarification_required", answer="Which school topic or event do you mean?")
+        turn = RagTurn(parent, message, datetime.now(LONDON).date(), question.context_citation_id)
+        # Runnable inputs and outputs can contain school mail. Export only the manual spans.
+        with tracing_context(enabled=False):
+            return self._workflow.invoke(turn)
 
-        today = datetime.now(LONDON).date()
-        try:
-            calendar = None if follow_up else calendar_query(message, today)
-        except ValueError:
-            return ChatResponse(status="clarification_required", answer="Which events or date range do you mean?")
-        except (ImportError, OSError) as error:
-            raise ChatUnavailable("The local calendar router is unavailable.") from error
-        if calendar is not None:
-            return self._calendar_response(parent, calendar, today)
+    def _route(self, turn: RagTurn) -> RagTurn | ChatResponse:
+        with trace_step("chat.route_question") as facts:
+            if turn.parent != LOCAL_PARENT or NON_LOOKUP.search(turn.message):
+                facts["route"] = "out_of_scope"
+                return ChatResponse(status="out_of_scope", answer="I can look up information in school mail.")
+            follow_up = FOLLOW_UP.fullmatch(turn.message) is not None
+            if not re.search(r"\w", turn.message) or (follow_up and turn.context_id is None):
+                facts["route"] = "clarify"
+                return ChatResponse(status="clarification_required", answer="Which school topic or event do you mean?")
+            try:
+                calendar = None if follow_up else calendar_query(turn.message, turn.today)
+            except ValueError:
+                facts["route"] = "clarify"
+                return ChatResponse(status="clarification_required", answer="Which events or date range do you mean?")
+            except (ImportError, OSError) as error:
+                raise ChatUnavailable("The local calendar router is unavailable.") from error
+            facts["route"] = "calendar" if calendar is not None else "mail"
+            return replace(turn, follow_up=follow_up, calendar=calendar)
+
+    def _list_turn_events(self, turn: RagTurn) -> ChatResponse:
+        assert turn.calendar is not None
+        return self._calendar_response(turn.parent, turn.calendar, turn.today)
+
+    def _search_mail(self, turn: RagTurn) -> ChatResponse:
+        message = turn.message
         named_class = CLASS_PHRASE.search(message)
         try:
-            with connect_database() as connection:
-                source_ids = self._source_ids(connection)
-                if follow_up and context_id is not None:
-                    context = self._scoped_excerpt(connection, context_id, source_ids)
-                    if context is None:
-                        return ChatResponse(
-                            status="clarification_required", answer="Which school topic or event do you mean?",
+            with trace_step("chat.search_school_mail"):
+                with _connect_archive() as connection:
+                    source_ids = self._source_ids(connection)
+                    if turn.follow_up and turn.context_id is not None:
+                        context = self._scoped_excerpt(connection, turn.context_id, source_ids)
+                        if context is None:
+                            return ChatResponse(
+                                status="clarification_required", answer="Which school topic or event do you mean?",
+                            )
+                        source_ids = (context.gmail_message_id,)
+                        message = f"{message} {context.body[:120].casefold()}"
+                    with trace_step("model.embed_query", model=MODEL_ID, run_type="embedding"):
+                        query_vector, = embed_passages([message], truncate=True)
+                    with trace_step("supabase.hybrid_search", run_type="retriever") as facts:
+                        matches = hybrid_search_passages(
+                            connection, message, query_vector, MODEL_ID, limit=1, gmail_message_ids=source_ids,
+                            class_phrase=named_class.group() if named_class else None,
                         )
-                    source_ids = (context.gmail_message_id,)
-                    message = f"{message} {context.body[:120].casefold()}"
-
-                query_vector, = embed_passages([message], truncate=True)
-                matches = hybrid_search_passages(
-                    connection, message, query_vector, MODEL_ID, limit=1, gmail_message_ids=source_ids,
-                    class_phrase=named_class.group() if named_class else None,
-                )
-                if matches:
-                    citation = self._citation(connection, matches[0])
-                    if citation is not None:
-                        return ChatResponse(status="answered", answer=citation.quote, citations=(citation,))
+                        facts["match_count"] = len(matches)
+                    if matches:
+                        citation = self._citation(connection, matches[0])
+                        if citation is not None:
+                            return ChatResponse(status="answered", answer=citation.quote, citations=(citation,))
         except Exception as error:
             raise ChatUnavailable("Could not search the school mail archive.") from error
         return ChatResponse(status="no_evidence", answer="I couldn't find a relevant passage in the school mail archive.")
@@ -134,7 +170,7 @@ class LocalPassageBackend:
         except ValueError as error:
             return ChatResponse(status="out_of_scope", answer=str(error))
         try:
-            with connect_database() as connection:
+            with trace_step("chat.list_events"), _connect_archive() as connection:
                 return list_events(
                     connection, self._source_ids(connection), parent, query, today=today, requested_class=school_class,
                 )
@@ -146,7 +182,7 @@ class LocalPassageBackend:
         if parent != LOCAL_PARENT:
             return None
         try:
-            with connect_database() as connection:
+            with _connect_archive() as connection:
                 source_ids = self._source_ids(connection)
                 passage = self._scoped_excerpt(connection, citation_id, source_ids)
                 if passage is not None:
@@ -158,10 +194,18 @@ class LocalPassageBackend:
     def _scoped_excerpt(
         self, connection: "Connection", citation_id: UUID, source_ids: tuple[str, ...],
     ) -> PassageExcerpt | None:
-        for passage in passages_for_mail(connection, source_ids):
-            if self._citation_id(passage) == citation_id:
-                return passage
+        with trace_step("supabase.citation_lookup") as facts:
+            for passage in passages_for_mail(connection, source_ids):
+                if self._citation_id(passage) == citation_id:
+                    facts["found"] = True
+                    return passage
+            facts["found"] = False
         return None
+
+
+def _connect_archive() -> "Connection":
+    with trace_step("supabase.connect"):
+        return connect_database()
 
 
 def create_local_app() -> FastAPI:

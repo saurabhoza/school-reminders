@@ -486,6 +486,59 @@ before running the preview command above. The chat opens directly on
 `http://127.0.0.1:8000/chat/`. Keep `--host 127.0.0.1` and
 `--no-proxy-headers` for this mode. Clear the setting to use bearer-token access.
 
+### Inspect a RAG request in local Phoenix
+
+The local chat uses a LangChain sequence to route each question to the
+calendar or mail search. Opt-in OpenTelemetry spans record route and outcome
+codes, source and result counts, and Qwen token counts. The trace payload
+excludes questions, prompts, school email contents, IDs from source emails,
+and exception messages. Phoenix runs on loopback and receives spans in the
+background so chat can answer when the UI is down.
+
+1. With Docker running, start Phoenix from the repository root. If a Phoenix
+   server is already running on port 6006, stop it before starting the container.
+
+   ```sh
+   docker compose up -d phoenix
+   ```
+
+2. Add the tracing setting to the private `.secrets/.env` file. Keep the
+   usual sender or sample settings for the chat preview.
+
+   ```dotenv
+   SCHOOL_CHAT_PHOENIX_TRACING=1
+   ```
+
+   From the chat's Python environment, install the chat extras and restart the
+   preview with `--env-file` to load the local settings.
+
+   ```sh
+   python -m pip install -e ".[chat,embeddings]"
+   python -m uvicorn school_reminders.rag.chat_local:create_local_app --factory --host 127.0.0.1 --port 8000 --no-proxy-headers --no-access-log --env-file .secrets/.env
+   ```
+
+3. Ask a question in [School Reminders chat](http://127.0.0.1:8000/chat/).
+   In [Phoenix](http://127.0.0.1:6006/), open **Projects** and select
+   **school-reminders-rag** and open the newest **school_chat.question** trace.
+   Select a child span to see its duration and attributes. The chat response
+   header `X-Trace-ID` matches the Phoenix trace ID.
+
+| Span | What to look for |
+| --- | --- |
+| `chat.route_question` and `model.select_route` | Chosen path, Qwen timing and input token count. The first call can contain a `model.load_router` child for cold-start time. |
+| `model.calendar_filters` | Time spent interpreting explicit filters, the selected date scope and generated token count. |
+| `model.embed_query` and `supabase.hybrid_search` | MiniLM embedding time, database search time and the number of matching passages. |
+| `supabase.calendar_query` | Calendar read time, candidate count, and the number of sources lacking a saved extraction record. |
+
+Clicking **All events** produces a separate **school_chat.all_events** trace.
+That path goes directly to the calendar. Opening a citation produces
+**school_chat.citation** and measures the source lookup.
+
+Compose runs the official Phoenix image and publishes its UI and OTLP receiver
+on `127.0.0.1:6006`. The same `data/phoenix/traces.db` file is used for existing
+and new traces. `docker compose stop phoenix` stops Phoenix and keeps the trace
+database on disk. [Phoenix configuration](https://arize.com/docs/phoenix/self-hosting/configuration)
+
 ## Weekly reminders by email
 
 The **Weekly school reminders** workflow runs on Sundays at **18:17 Europe/London**.
